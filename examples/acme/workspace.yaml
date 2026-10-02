@@ -1,0 +1,48 @@
+# Fictional example workspace. Every brand, ID and number here is invented.
+# Copy it with `adsaudit init <name>` and replace the brands with your own.
+name: acme-demo
+subject:
+  name: Acme Data
+  positioning: "Acme Data gives sales teams verified contact data without per-record credit limits."
+brands:
+  - name: Acme Data
+    role: subject
+    ids:
+      linkedin: [{id: "acme-data", kind: page, verified: true}]
+      meta: [{id: "100000000000001", kind: page, verified: true}]
+      google: [{id: "AR00000000000000000001", kind: legal_entity, verified: true}]
+  - name: Globex Leads
+    role: competitor
+    ids:
+      linkedin:
+        - {id: "globex-leads", kind: page, verified: true}
+        - {id: "globex-leads-ai", kind: showcase, verified: false}
+      meta: [{id: "100000000000002", kind: page, verified: false}]
+  - name: Initech Intel
+    role: competitor
+    ids:
+      linkedin: [{id: "initech-intel", kind: page, verified: false}]
+      google: [{id: "AR00000000000000000003", kind: legal_entity, verified: true}]
+channels: [linkedin, meta, google, chatgpt]
+regions: [US, UK]
+sampling:
+  linkedin: {pilot_per_brand: 15, full_per_brand: 100, lookback_months: 12}
+  meta: {pilot_per_brand: all, full_per_brand: all}
+  google: {pilot_per_brand: 15, full_per_brand: 100, lookback_months: 12}
+  chatgpt: {pilot_per_brand: 10, full_per_brand: 25}
+packs: [core]
+providers:
+  linkedin: apify
+  meta_us: apify
+  meta_eu: meta_api
+  google: serpapi
+  pages: firecrawl
+  vision: anthropic
+  judge: typesafe
+budgets:
+  per_run_usd: {apify: 5.0, serpapi: 2.0, firecrawl: 2.0, anthropic: 5.0, jev: 1.0}
+  confirm_above_usd: 3.0
+prompts:
+  - "best contact data provider for sales teams"
+  - "Globex Leads alternative"
+review_capacity_minutes: 45

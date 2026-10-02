@@ -1,0 +1,88 @@
+"""Schema for workspace.yaml. One workspace = one project: a subject brand plus its competitors.
+
+Validation runs on load, so a typo fails with its field path before any paid call happens.
+"""
+
+from __future__ import annotations
+
+from enum import StrEnum
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+
+class Channel(StrEnum):
+    LINKEDIN = "linkedin"
+    META = "meta"
+    GOOGLE = "google"
+    CHATGPT = "chatgpt"
+
+
+class _Strict(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class PlatformId(_Strict):
+    id: str
+    kind: Literal["page", "showcase", "legal_entity", "instagram", "display_name"]
+    verified: bool = False
+
+
+class Brand(_Strict):
+    name: str
+    role: Literal["subject", "competitor"]
+    ids: dict[Channel, list[PlatformId]] = Field(default_factory=dict)
+    notes: str = ""
+
+
+class Subject(_Strict):
+    name: str
+    positioning: str = ""
+    proof_points_path: str | None = None
+
+
+class ChannelSampling(_Strict):
+    pilot_per_brand: int | Literal["all"] = 15
+    full_per_brand: int | Literal["all"] = 100
+    lookback_months: int = 12
+
+
+class Budgets(_Strict):
+    per_run_usd: dict[str, float] = Field(default_factory=dict)
+    confirm_above_usd: float = 5.0
+
+
+class Workspace(_Strict):
+    name: str
+    subject: Subject
+    brands: list[Brand]
+    channels: list[Channel]
+    regions: list[str] = Field(default_factory=lambda: ["US"])
+    sampling: dict[Channel, ChannelSampling] = Field(default_factory=dict)
+    packs: list[str] = Field(default_factory=lambda: ["core"])
+    providers: dict[str, str] = Field(default_factory=dict)
+    budgets: Budgets = Field(default_factory=Budgets)
+    alerts_enabled: bool = False
+    retention_days: int = 365
+    access: list[str] = Field(default_factory=list)
+    digest_owner: str | None = None
+    review_capacity_minutes: int = 45
+    prompts: list[str] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def _check_brands(self) -> "Workspace":
+        names = [b.name for b in self.brands]
+        dupes = sorted({n for n in names if names.count(n) > 1})
+        if dupes:
+            raise ValueError(f"duplicate brand names: {dupes}")
+        subjects = [b for b in self.brands if b.role == "subject"]
+        if len(subjects) != 1:
+            raise ValueError(f"exactly one brand must have role 'subject', found {len(subjects)}")
+        if subjects[0].name != self.subject.name:
+            raise ValueError(
+                f"subject.name {self.subject.name!r} must match the subject brand {subjects[0].name!r}"
+            )
+        return self
+
+    def sampling_for(self, channel: Channel) -> ChannelSampling:
+        return self.sampling.get(channel, ChannelSampling())
