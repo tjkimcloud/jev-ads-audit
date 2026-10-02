@@ -20,9 +20,15 @@ def record_failure(
         "INSERT INTO failures (run_id, stage, record, error, attempts, outcome, at) VALUES (?, ?, ?, ?, ?, ?, ?)",
         (run_id, stage, record, error, attempts, outcome, utc_now()),
     )
-    conn.commit()
 
 
-def count_by_outcome(conn: sqlite3.Connection) -> dict[str, int]:
-    rows = conn.execute("SELECT outcome, COUNT(*) AS n FROM failures GROUP BY outcome ORDER BY outcome")
+def count_by_outcome(conn: sqlite3.Connection, run_id: str | None = None) -> dict[str, int]:
+    """Failure counts per outcome, across all runs or for one run."""
+    if run_id is None:
+        rows = conn.execute("SELECT outcome, COUNT(*) AS n FROM failures GROUP BY outcome ORDER BY outcome")
+    else:
+        rows = conn.execute(
+            "SELECT outcome, COUNT(*) AS n FROM failures WHERE run_id = ? GROUP BY outcome ORDER BY outcome",
+            (run_id,),
+        )
     return {r["outcome"]: r["n"] for r in rows}

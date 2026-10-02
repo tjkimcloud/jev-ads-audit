@@ -1,9 +1,11 @@
 import json
 import sqlite3
+import subprocess
 
 import pytest
 
 from adsaudit.db.connection import open_db
+from adsaudit.ops import manifest
 from adsaudit.ops.manifest import code_version, finish_run, latest_runs, start_run
 
 
@@ -43,3 +45,51 @@ def test_latest_runs_newest_first(conn):
 
 def test_code_version_starts_with_package_version():
     assert code_version().startswith("0.1.0")
+
+
+@pytest.fixture
+def fresh_code_version():
+    code_version.cache_clear()
+    yield
+    code_version.cache_clear()
+
+
+@pytest.mark.parametrize("exc", [OSError("no git"), subprocess.TimeoutExpired("git", 2)])
+def test_code_version_falls_back_when_git_fails(monkeypatch, fresh_code_version, exc):
+    def boom(*a, **k):
+        raise exc
+
+    monkeypatch.setattr(manifest.subprocess, "run", boom)
+    assert code_version() == "0.1.0"
+
+
+def test_code_version_ignores_unrelated_git_repo(monkeypatch, fresh_code_version, tmp_path):
+    # Installed into some other project's tree: that repo's commit says nothing about adsaudit.
+    def fake_run(cmd, **k):
+        out = str(tmp_path) if "--show-toplevel" in cmd else "deadbeefcafe"
+        return subprocess.CompletedProcess(cmd, 0, stdout=out + "\n", stderr="")
+
+    monkeypatch.setattr(manifest.subprocess, "run", fake_run)
+    assert code_version() == "0.1.0"
+
+
+def test_code_version_uses_describe_with_dirty_flag(monkeypatch, fresh_code_version):
+    root = str(manifest._REPO_ROOT)
+    calls = []
+
+    def fake_run(cmd, **k):
+        calls.append(cmd)
+        assert k.get("timeout") == 2
+        out = root if "--show-toplevel" in cmd else "1a2b3c4d5e6f-dirty"
+        return subprocess.CompletedProcess(cmd, 0, stdout=out + "\n", stderr="")
+
+    monkeypatch.setattr(manifest.subprocess, "run", fake_run)
+    assert code_version() == "0.1.0+1a2b3c4d5e6f-dirty"
+    assert ["git", "describe", "--always", "--dirty", "--abbrev=12"] in calls
+    code_version()
+    assert len(calls) == 2  # cached
+
+
+def test_finish_unknown_run_raises(conn):
+    with pytest.raises(ValueError, match="no-such-run"):
+        finish_run(conn, "no-such-run", "succeeded")

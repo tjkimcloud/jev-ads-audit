@@ -34,4 +34,22 @@ def test_cost_totals_by_provider(conn_and_run):
     totals = totals_by_provider(conn)
     assert totals["jev"]["estimated"] == pytest.approx(0.003)
     assert totals["jev"]["actual"] == pytest.approx(0.0011)
+    assert totals["jev"]["reconciled_estimated"] == pytest.approx(0.001)
+    assert totals["jev"]["reconciled_rows"] == 1
+    assert totals["jev"]["total_rows"] == 2
+    assert totals["apify"]["estimated"] == pytest.approx(0.10)
     assert totals["apify"]["actual"] is None
+    assert totals["apify"]["reconciled_estimated"] is None
+    assert totals["apify"]["reconciled_rows"] == 0
+    assert totals["apify"]["total_rows"] == 1
+
+
+def test_count_by_outcome_filters_by_run(conn_and_run):
+    conn, run_id = conn_and_run
+    other = start_run(conn, "w", "own", {})
+    record_failure(conn, run_id, "media", "HTTP 403", "skipped")
+    record_failure(conn, other, "media", "HTTP 403", "skipped")
+    record_failure(conn, other, "pages", "timeout", "halted")
+    assert count_by_outcome(conn) == {"halted": 1, "skipped": 2}
+    assert count_by_outcome(conn, run_id=run_id) == {"skipped": 1}
+    assert count_by_outcome(conn, run_id=other) == {"halted": 1, "skipped": 1}
