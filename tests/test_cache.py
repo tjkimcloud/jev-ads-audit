@@ -84,3 +84,13 @@ def test_failed_write_leaves_no_temp_file(tmp_path, monkeypatch):
         cache.put(key, {"ok": True})
     assert not list(tmp_path.rglob("*.tmp"))
     assert cache.get(key) is None
+
+
+def test_deep_nesting_is_a_value_error(monkeypatch):
+    # json.dumps's depth limit varies by Python version, so make it raise directly.
+    def too_deep(*args, **kwargs):
+        raise RecursionError("maximum recursion depth exceeded")
+
+    monkeypatch.setattr(json, "dumps", too_deep)
+    with pytest.raises(ValueError, match="plain JSON"):
+        cache_key("jev", [[["deep"]]])

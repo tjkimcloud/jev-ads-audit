@@ -13,6 +13,16 @@ POST = "adsaudit.judge.client.requests.post"
 
 
 @pytest.fixture(autouse=True)
+def _no_network(monkeypatch):
+    """Every HTTP call made through requests fails loudly unless the test patches requests.post."""
+
+    def refuse(*args, **kwargs):
+        raise RuntimeError("test tried to reach the network; patch requests.post")
+
+    monkeypatch.setattr(requests.sessions.Session, "request", refuse)
+
+
+@pytest.fixture(autouse=True)
 def _clear_keys(monkeypatch):
     monkeypatch.delenv("TYPESAFE_API_KEY", raising=False)
     monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
@@ -181,6 +191,7 @@ MALFORMED_200 = [
     pytest.param(lambda: _resp(200, _with(usage={"input_tokens": "120"})), id="str-tokens"),
     pytest.param(lambda: _resp(200, _with(usage={"input_tokens": 1.5})), id="float-tokens"),
     pytest.param(lambda: _resp(200, _with(usage={"input_tokens": True})), id="bool-tokens"),
+    pytest.param(lambda: _resp(200, _with(usage={"input_tokens": -1})), id="negative-tokens"),
 ]
 
 
@@ -278,6 +289,16 @@ def _overwrite_all_entries(tmp_path, content):
             ' "attempts": 1, "latency_ms": 1, "provider": "typesafe"}',
             id="bool-tokens",
         ),
+        pytest.param(
+            '{"answers": {"q": {"type": "noul", "noul": 0.9}}, "model": "jev-1.13.0", "input_tokens": -1,'
+            ' "attempts": 1, "latency_ms": 1, "provider": "typesafe"}',
+            id="negative-tokens",
+        ),
+        pytest.param(
+            '{"answers": {"q": {"type": "noul", "noul": 0.9}}, "model": "jev-1.13.0", "input_tokens": 1,'
+            ' "attempts": 1, "latency_ms": 1, "provider": "openrouter"}',
+            id="other-provider",
+        ),
     ],
 )
 def test_stale_cache_entry_is_a_miss_and_is_overwritten(tmp_path, stale):
@@ -325,7 +346,7 @@ def test_non_json_state_fails_loudly_before_any_call(tmp_path):
 # --- Regression tests: retry arguments and Retry-After -------------------------
 
 
-@pytest.mark.parametrize("max_retries", [0, -1])
+@pytest.mark.parametrize("max_retries", [0, -1, True, 1.5, "3", None])
 def test_max_retries_below_one_is_rejected(max_retries):
     with patch(POST) as post:
         with pytest.raises(ValueError):
@@ -513,3 +534,139 @@ def test_mismatched_answer_dump_is_truncated():
         with pytest.raises(client.JevResponseMismatch) as info:
             client.call_jev("x", NOUL_Q, provider="typesafe", api_key="k")
     assert len(str(info.value)) < 1200
+
+
+# --- Regression tests: the network guard itself -------------------------------
+
+
+def test_unpatched_network_call_is_refused():
+    with pytest.raises(RuntimeError, match="network"):
+        requests.post("https://example.invalid", timeout=1)
+
+
+# --- Regression tests: question ids -------------------------------------------
+
+Q = {"type": "noul", "instructions": "?"}
+
+
+@pytest.mark.parametrize("questions", [{1: Q}, {1: Q, "a": Q}, {"": Q}, {None: Q}, {("a",): Q}])
+def test_question_ids_must_be_non_empty_strings(questions, tmp_path):
+    with patch(POST) as post:
+        with pytest.raises(client.JevValidationError, match="question ids"):
+            client.call_jev("x", questions, provider="typesafe", api_key="k")
+        with pytest.raises(client.JevValidationError, match="question ids"):
+            client.cached_call(DiskCache(tmp_path, "jev"), "x", questions, provider="typesafe", api_key="k")
+    post.assert_not_called()
+
+
+# --- Regression tests: API key hygiene ----------------------------------------
+
+SECRET = "test-fake-key-not-real-0123"
+
+
+def _assert_key_not_leaked(err):
+    for text in (str(err), repr(err), str(err.__cause__ or ""), repr(err.__cause__ or "")):
+        assert SECRET not in text
+        assert "not-real" not in text
+
+
+@pytest.mark.parametrize(
+    "bad_key",
+    [
+        pytest.param(SECRET + "\n", id="trailing-newline"),
+        pytest.param(" " + SECRET, id="leading-space"),
+        pytest.param("“" + SECRET + "”", id="smart-quotes"),
+        pytest.param(SECRET[:6] + "\t" + SECRET[6:], id="tab-inside"),
+        pytest.param(SECRET + "\x7f", id="delete-char"),
+    ],
+)
+def test_invalid_key_characters_are_an_auth_error(bad_key):
+    sleeps = []
+    with patch(POST) as post:
+        with pytest.raises(client.JevAuthError, match="invalid characters") as info:
+            client.call_jev("x", NOUL_Q, provider="typesafe", api_key=bad_key, sleep=sleeps.append)
+    post.assert_not_called()
+    assert sleeps == []
+    _assert_key_not_leaked(info.value)
+
+
+def test_invalid_key_from_env_is_an_auth_error(monkeypatch):
+    monkeypatch.setenv("TYPESAFE_API_KEY", SECRET + "\n")
+    with patch(POST) as post:
+        with pytest.raises(client.JevAuthError, match="invalid characters") as info:
+            client.call_jev("x", NOUL_Q, provider="typesafe")
+    post.assert_not_called()
+    _assert_key_not_leaked(info.value)
+
+
+@pytest.mark.parametrize(
+    "exc",
+    [
+        requests.exceptions.InvalidHeader(f"Invalid return character or leading space in header: Authorization: Bearer {SECRET}"),
+        UnicodeEncodeError("latin-1", f"Bearer {SECRET}", 7, 8, "ordinal not in range(256)"),
+    ],
+)
+def test_header_errors_from_requests_never_echo_the_key(exc):
+    sleeps = []
+    with patch(POST, side_effect=exc) as post:
+        with pytest.raises(client.JevAuthError) as info:
+            client.call_jev("x", NOUL_Q, provider="typesafe", api_key="k", sleep=sleeps.append)
+    assert post.call_count == 1
+    assert sleeps == []
+    _assert_key_not_leaked(info.value)
+    assert info.value.__context__ is None and info.value.__cause__ is None
+
+
+# --- Regression tests: argument checks ------------------------------------------
+
+
+@pytest.mark.parametrize("provider", ["", "acme", "TypeSafe"])
+def test_unknown_provider_strings_are_fatal(provider):
+    with pytest.raises(client.JevFatalError, match="Unknown Jev provider"):
+        client.resolve_provider(provider)
+
+
+@pytest.mark.parametrize("provider", [1, ["typesafe"], b"typesafe"])
+def test_non_string_provider_is_a_value_error(provider):
+    with pytest.raises(ValueError, match="provider"):
+        client.resolve_provider(provider)
+
+
+# --- Regression tests: deep nesting -------------------------------------------------
+
+
+# json.dumps's depth limit varies by Python version and platform (3.14 copes with 100k levels),
+# so these tests make it raise RecursionError directly.
+DUMPS = "adsaudit.judge.client.json.dumps"
+
+
+def test_deeply_nested_state_is_a_validation_error():
+    with patch(POST) as post, patch(DUMPS, side_effect=RecursionError("maximum recursion depth exceeded")):
+        with pytest.raises(client.JevValidationError):
+            client.call_jev([[["deep"]]], NOUL_Q, provider="typesafe", api_key="k")
+    post.assert_not_called()
+
+
+def test_deeply_nested_state_is_a_validation_error_when_cached(tmp_path):
+    with patch(POST) as post, patch(DUMPS, side_effect=RecursionError("maximum recursion depth exceeded")):
+        with pytest.raises(client.JevValidationError):
+            client.cached_call(DiskCache(tmp_path, "jev"), [[["deep"]]], NOUL_Q, provider="typesafe", api_key="k")
+    post.assert_not_called()
+
+
+# --- Regression tests: which statuses are retried ---------------------------------
+
+
+@pytest.mark.parametrize("status", [429, 500, 502, 503, 504, 529])
+def test_retried_statuses(status):
+    with patch(POST, side_effect=[_resp(status, {}), _resp(200, _ok())]):
+        result = client.call_jev("x", NOUL_Q, provider="typesafe", api_key="k", sleep=lambda s: None)
+    assert result.attempts == 2
+
+
+@pytest.mark.parametrize("status", [400, 404, 408, 409, 501])
+def test_not_retried_statuses_are_fatal(status):
+    with patch(POST, return_value=_resp(status, {})) as post:
+        with pytest.raises(client.JevFatalError):
+            client.call_jev("x", NOUL_Q, provider="typesafe", api_key="k", sleep=lambda s: None)
+    assert post.call_count == 1
