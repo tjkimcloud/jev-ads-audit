@@ -1,12 +1,30 @@
 """Jev client: TypeSafe direct or OpenRouter, same request and response shape.
 
-Adapted from jev-site-auditor's jev_client.py, with four changes for this project:
-  - the model is pinned to a version, never an alias, so labels stay comparable across runs
-  - questions are checked locally first, so an HTTP 422 means a bug and stops immediately
-  - a response from any model outside the exact allowlist halts instead of mixing labels
-  - 529 (overloaded) is retried alongside 429/5xx, with jittered exponential backoff
-    (or the server's numeric Retry-After on 429/529, capped)
-  - a 200 is only accepted if it parses and its answers match the questions asked
+Adapted from jev-site-auditor's jev_client.py. What changed for this project:
+  - The model is pinned to a version, never an alias, and a response is accepted only if its
+    `model` is in that provider's exact allowlist. Anything else (another version, a missing or
+    non-string model) halts, so labels from different model versions never mix.
+  - Questions are validated locally and the request body is serialized once, strictly
+    (no NaN/infinity, nothing that isn't plain JSON), before any network call. So an HTTP 422
+    means the request builder has a bug, and stops the run.
+  - A 200 is accepted only if it parses, its token usage is an integer, and its answers match
+    the questions asked (same ids, same types).
+  - 429, 5xx and 529 (overloaded) are retried with jittered exponential backoff, or the server's
+    numeric Retry-After on 429/529 (capped at 60s). Network errors and malformed 200s are retried
+    the same way. 401/403 and other 4xx are not retried.
+  - cached_call puts the call behind a content-addressed disk cache (see adsaudit.cache).
+  - Error messages quoting a response body are truncated to 500 characters.
+
+Exceptions, i.e. what a batch runner catches. Everything derives from JevAPIError.
+  JevFatalError: stop the run; retrying or moving to the next item won't help.
+    JevValidationError   bad questions or state (caught locally), or an HTTP 422
+    JevAuthError         no API key, or HTTP 401/403
+    JevModelMismatch     the API answered with a model outside the allowlist
+    JevResponseMismatch  the answers don't match the questions asked
+    (other non-retryable HTTP statuses, e.g. 400/404, raise JevFatalError itself)
+  JevTransientError: this item failed after all retries (network error, 429/5xx/529, or a
+    malformed 200). Safe to record the failure and continue with the next item.
+Bad arguments (max_retries < 1) raise ValueError, a programming error.
 
 TypeSafe:   POST https://api.typesafe.ai/v1/systemone
 OpenRouter: POST https://openrouter.ai/api/alpha/decisions (the chat endpoint rejects this model)
@@ -14,10 +32,12 @@ OpenRouter: POST https://openrouter.ai/api/alpha/decisions (the chat endpoint re
 
 from __future__ import annotations
 
+import json
 import math
 import os
 import random
 import time
+import warnings
 from collections.abc import Callable
 from dataclasses import asdict, dataclass, replace
 from typing import Any
@@ -42,7 +62,9 @@ PROVIDERS = {
 }
 RETRYABLE_STATUS = {429, 500, 502, 503, 504, 529}
 RETRY_AFTER_STATUS = {429, 529}
+AUTH_STATUS = {401, 403}
 MAX_RETRY_AFTER_S = 60.0
+MAX_ERROR_CHARS = 500
 # Bump when JevResult or the stored shape changes, so old entries can never be read back.
 CACHE_SCHEMA = 1
 MAX_CHOICE_OPTIONS = 255
@@ -50,19 +72,41 @@ SCORE_LEVELS = (2, 10)
 
 
 class JevAPIError(Exception):
-    pass
+    """Base of every error this client raises."""
 
 
-class JevValidationError(JevAPIError):
+class JevFatalError(JevAPIError):
+    """Stop the run: retrying, or moving on to the next item, won't help."""
+
+
+class JevTransientError(JevAPIError):
+    """This item failed after all retries; safe to record and continue."""
+
+
+class JevValidationError(JevFatalError):
     """The request was malformed: caught locally, or a 422 that local checks should have caught."""
 
 
-class JevModelMismatch(JevAPIError):
-    """The API answered with a model other than the pinned one."""
+class JevAuthError(JevFatalError):
+    """No API key, or the API rejected it (401/403)."""
+
+
+class JevModelMismatch(JevFatalError):
+    """The API answered with a model outside the provider's allowlist."""
+
+
+class JevResponseMismatch(JevFatalError):
+    """The API's answers don't match the questions asked."""
 
 
 @dataclass(frozen=True)
 class JevResult:
+    """One Jev answer set.
+
+    attempts:   requests made, including the successful one (0 on a cache hit).
+    latency_ms: total wall time of call_jev, including retries and backoff sleeps (0 on a cache hit).
+    """
+
     answers: dict
     model: str | None
     input_tokens: int
@@ -71,11 +115,16 @@ class JevResult:
     provider: str
 
 
+def _truncate(text: Any, limit: int = MAX_ERROR_CHARS) -> str:
+    text = str(text)
+    return text if len(text) <= limit else f"{text[:limit]}... [{len(text) - limit} more chars]"
+
+
 def resolve_provider(provider: str | None) -> str:
     """An explicit provider wins; otherwise TypeSafe if its key is set, else OpenRouter."""
     if provider:
         if provider not in PROVIDERS:
-            raise JevAPIError(f"Unknown Jev provider {provider!r}; expected one of {sorted(PROVIDERS)}")
+            raise JevFatalError(f"Unknown Jev provider {provider!r}; expected one of {sorted(PROVIDERS)}")
         return provider
     if os.environ.get(PROVIDERS["typesafe"]["env_var"]):
         return "typesafe"
@@ -109,29 +158,36 @@ class _MalformedResponse(Exception):
     """A 200 whose body can't be used. Retried like a retryable status."""
 
 
+def _is_token_count(value: Any) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
 def _parse_ok_body(resp: Any) -> tuple[dict, int]:
     """Returns (body, input_tokens) or raises _MalformedResponse."""
     try:
         data = resp.json()
     except ValueError as exc:  # json and requests JSON decode errors are both ValueErrors
-        raise _MalformedResponse(f"body is not JSON ({exc})") from exc
+        raise _MalformedResponse(f"body is not JSON ({_truncate(exc)})") from exc
     if not isinstance(data, dict):
         raise _MalformedResponse(f"body is a {type(data).__name__}, not an object")
     usage = data.get("usage") or {}
     if not isinstance(usage, dict):
         raise _MalformedResponse(f"usage is a {type(usage).__name__}, not an object")
     tokens = usage.get("input_tokens", 0)
-    if isinstance(tokens, bool) or not isinstance(tokens, int):
-        raise _MalformedResponse(f"usage.input_tokens is {tokens!r}, not an integer")
+    if not _is_token_count(tokens):
+        raise _MalformedResponse(f"usage.input_tokens is {_truncate(repr(tokens))}, not an integer")
     return data, tokens
 
 
+def _model_accepted(provider: str, model: Any) -> bool:
+    return isinstance(model, str) and model in PROVIDERS[provider]["accepted_models"]
+
+
 def _check_model(provider: str, model: Any) -> None:
-    accepted = PROVIDERS[provider]["accepted_models"]
-    if model not in accepted:
+    if not _model_accepted(provider, model):
         raise JevModelMismatch(
-            f"Expected model in {sorted(accepted)} from {provider}, got {model!r}. "
-            "Halting so labels from different model versions never mix."
+            f"Expected model in {sorted(PROVIDERS[provider]['accepted_models'])} from {provider}, "
+            f"got {_truncate(repr(model))}. Halting so labels from different model versions never mix."
         )
 
 
@@ -157,12 +213,23 @@ def _retry_after_seconds(resp: Any) -> float | None:
 
 
 def _error_message(resp: Any) -> str:
+    """The API's error message, truncated. OpenRouter nests it under "error", TypeSafe under "detail"."""
+    message = None
     try:
         body = resp.json()
-        # OpenRouter nests the message under "error", TypeSafe under "detail".
-        return (body.get("error") or body.get("detail") or {}).get("message", resp.text)
+        detail = (body.get("error") or body.get("detail")) if isinstance(body, dict) else None
+        message = detail.get("message") if isinstance(detail, dict) else detail
     except Exception:
-        return resp.text
+        pass
+    return _truncate(message if message else resp.text)
+
+
+def _serialize_body(model: str, state: Any, questions: dict) -> bytes:
+    try:
+        text = json.dumps({"model": model, "state": state, "questions": questions}, allow_nan=False)
+    except (TypeError, ValueError) as exc:
+        raise JevValidationError(f"Request is not plain JSON (no NaN/infinity allowed): {_truncate(exc)}") from exc
+    return text.encode("utf-8")
 
 
 def call_jev(
@@ -175,7 +242,10 @@ def call_jev(
     timeout: float = 30,
     sleep: Callable[[float], None] = time.sleep,
 ) -> JevResult:
-    """One Jev call with retries. max_retries is the total number of attempts (>= 1)."""
+    """One Jev call with retries. Raises per the exception contract in the module docstring.
+
+    max_retries is the total number of attempts (>= 1), not the number of retries after the first.
+    """
     if max_retries < 1:
         raise ValueError(f"max_retries must be at least 1, got {max_retries}")
     validate_questions(questions)
@@ -183,33 +253,35 @@ def call_jev(
     cfg = PROVIDERS[name]
     key = api_key or os.environ.get(cfg["env_var"])
     if not key:
-        raise JevAPIError("No Jev API key found. Set TYPESAFE_API_KEY or OPENROUTER_API_KEY in .env")
+        raise JevAuthError("No Jev API key found. Set TYPESAFE_API_KEY or OPENROUTER_API_KEY in .env")
 
     headers = {"Authorization": f"Bearer {key}", "Content-Type": "application/json"}
-    body = {"model": cfg["model"], "state": state, "questions": questions}
+    data = _serialize_body(cfg["model"], state, questions)
     started = time.monotonic()
     last_error = "no attempt made"
 
     for attempt in range(1, max_retries + 1):
         retry_after = None
         try:
-            resp = requests.post(cfg["endpoint"], headers=headers, json=body, timeout=timeout)
+            resp = requests.post(cfg["endpoint"], headers=headers, data=data, timeout=timeout)
         except requests.exceptions.RequestException as exc:
             # A retried timeout can bill twice if the server did process it; input pricing is tiny, accepted.
-            last_error = f"Network error: {exc}"
+            last_error = f"Network error: {_truncate(exc)}"
         else:
-            if resp.status_code == 200:
+            status = resp.status_code
+            if status == 200:
                 try:
-                    data, input_tokens = _parse_ok_body(resp)
+                    body, input_tokens = _parse_ok_body(resp)
                 except _MalformedResponse as exc:
                     last_error = f"Malformed 200 response: {exc}"
                 else:
-                    model = data.get("model")
+                    model = body.get("model")
                     _check_model(name, model)
-                    answers = data.get("answers")
+                    answers = body.get("answers")
                     if not answers_match(answers, questions):
-                        raise JevAPIError(
-                            f"Jev response doesn't match questions: asked {sorted(questions)}, got {answers!r}"
+                        raise JevResponseMismatch(
+                            f"Jev response doesn't match questions: asked {_truncate(sorted(questions))}, "
+                            f"got {_truncate(repr(answers))}"
                         )
                     return JevResult(
                         answers=answers,
@@ -221,19 +293,36 @@ def call_jev(
                     )
             else:
                 message = _error_message(resp)
-                if resp.status_code == 422:
+                if status == 422:
                     raise JevValidationError(
                         f"HTTP 422: {message}. The questions passed local checks, so the request builder has a bug."
                     )
-                last_error = f"HTTP {resp.status_code}: {message}"
-                if resp.status_code not in RETRYABLE_STATUS:
-                    break
-                if resp.status_code in RETRY_AFTER_STATUS:
+                if status in AUTH_STATUS:
+                    raise JevAuthError(f"HTTP {status}: {message}")
+                if status not in RETRYABLE_STATUS:
+                    raise JevFatalError(f"HTTP {status}: {message}")
+                last_error = f"HTTP {status}: {message}"
+                if status in RETRY_AFTER_STATUS:
                     retry_after = _retry_after_seconds(resp)
         if attempt < max_retries:
             sleep(retry_after if retry_after is not None else 2 ** (attempt - 1) + random.uniform(0, 0.5))
 
-    raise JevAPIError(last_error)
+    raise JevTransientError(f"Gave up after {max_retries} attempts. {last_error}")
+
+
+def _usable_cache_entry(stored: Any, provider: str, questions: dict) -> JevResult | None:
+    """The stored entry as a JevResult, or None if it no longer fits what call_jev would accept."""
+    try:
+        cached = JevResult(**stored)
+    except (TypeError, KeyError):
+        return None
+    if not (
+        _model_accepted(provider, cached.model)
+        and _is_token_count(cached.input_tokens)
+        and answers_match(cached.answers, questions)
+    ):
+        return None
+    return cached
 
 
 def cached_call(
@@ -243,18 +332,23 @@ def cached_call(
 
     Cost is incurred only when cache_hit is False; callers should record cost only then.
     A hit comes back with attempts=0 and latency_ms=0, and input_tokens from the original call.
-    An entry that no longer fits JevResult or the questions is treated as a miss and overwritten.
+    An entry that no longer passes the model, token and answer checks is a miss and is overwritten.
+    If the cache write fails, a RuntimeWarning is issued and the paid result is still returned.
     """
+    validate_questions(questions)
     name = resolve_provider(provider)
-    key = cache_key("jev", CACHE_SCHEMA, PROVIDERS[name]["model"], state, questions)
+    try:
+        key = cache_key("jev", CACHE_SCHEMA, PROVIDERS[name]["model"], state, questions)
+    except ValueError as exc:
+        raise JevValidationError(str(exc)) from exc
     stored = cache.get(key)
     if stored is not None:
-        try:
-            cached = JevResult(**stored)
-        except (TypeError, KeyError):
-            cached = None
-        if cached is not None and answers_match(cached.answers, questions):
+        cached = _usable_cache_entry(stored, name, questions)
+        if cached is not None:
             return replace(cached, attempts=0, latency_ms=0), True
     result = call_jev(state, questions, provider=name, **kwargs)
-    cache.put(key, asdict(result))
+    try:
+        cache.put(key, asdict(result))
+    except OSError as exc:
+        warnings.warn(f"Jev cache write failed, result not cached: {exc}", RuntimeWarning, stacklevel=2)
     return result, False

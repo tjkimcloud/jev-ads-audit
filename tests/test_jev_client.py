@@ -1,6 +1,9 @@
+import json
+import threading
 from unittest.mock import MagicMock, patch
 
 import pytest
+import requests
 
 from adsaudit.cache import DiskCache
 from adsaudit.judge import client
@@ -24,6 +27,11 @@ def _resp(status, body, headers=None):
     return r
 
 
+def _sent(post):
+    """The JSON body of the last request, as the server would decode it."""
+    return json.loads(post.call_args.kwargs["data"])
+
+
 def _not_json():
     r = _resp(200, None)
     r.json.side_effect = ValueError("Expecting value")
@@ -38,8 +46,11 @@ def _ok(model="jev-1.13.0"):
 def test_sends_pinned_model_and_parses_result():
     with patch(POST, return_value=_resp(200, _ok())) as post:
         result = client.call_jev("the sky is blue", NOUL_Q, provider="typesafe", api_key="k")
-    assert post.call_args.kwargs["json"]["model"] == "jev-1.13.0"
+    assert _sent(post)["model"] == "jev-1.13.0"
+    assert _sent(post)["state"] == "the sky is blue"
     assert post.call_args.kwargs["headers"]["Authorization"] == "Bearer k"
+    assert post.call_args.kwargs["headers"]["Content-Type"] == "application/json"
+    assert "json" not in post.call_args.kwargs
     assert result.answers == _ok()["answers"]
     assert result.input_tokens == 120
     assert result.attempts == 1
@@ -49,7 +60,7 @@ def test_sends_pinned_model_and_parses_result():
 def test_openrouter_uses_its_pinned_name():
     with patch(POST, return_value=_resp(200, _ok("typesafe/jev-1.13"))) as post:
         client.call_jev("x", NOUL_Q, provider="openrouter", api_key="k")
-    assert post.call_args.kwargs["json"]["model"] == "typesafe/jev-1.13"
+    assert _sent(post)["model"] == "typesafe/jev-1.13"
 
 
 def test_retries_on_529_then_succeeds():
@@ -63,7 +74,7 @@ def test_retries_on_529_then_succeeds():
 
 def test_gives_up_after_max_retries():
     with patch(POST, return_value=_resp(429, {"detail": {"message": "slow down"}})):
-        with pytest.raises(client.JevAPIError, match="slow down"):
+        with pytest.raises(client.JevTransientError, match="slow down"):
             client.call_jev("x", NOUL_Q, provider="typesafe", api_key="k", max_retries=3, sleep=lambda s: None)
 
 
@@ -74,11 +85,14 @@ def test_422_fails_immediately_as_a_bug():
     assert post.call_count == 1
 
 
-def test_401_is_not_retried():
-    with patch(POST, return_value=_resp(401, {"detail": {"message": "bad key"}})) as post:
-        with pytest.raises(client.JevAPIError, match="bad key"):
-            client.call_jev("x", NOUL_Q, provider="typesafe", api_key="k", sleep=lambda s: None)
+@pytest.mark.parametrize("status", [401, 403])
+def test_auth_failure_is_fatal_and_not_retried(status):
+    sleeps = []
+    with patch(POST, return_value=_resp(status, {"detail": {"message": "bad key"}})) as post:
+        with pytest.raises(client.JevAuthError, match="bad key"):
+            client.call_jev("x", NOUL_Q, provider="typesafe", api_key="k", sleep=sleeps.append)
     assert post.call_count == 1
+    assert sleeps == []
 
 
 def test_different_model_version_halts():
@@ -107,7 +121,7 @@ def test_invalid_questions_never_reach_the_api(questions):
 
 
 def test_missing_key_is_reported():
-    with pytest.raises(client.JevAPIError, match="No Jev API key"):
+    with pytest.raises(client.JevAuthError, match="No Jev API key"):
         client.call_jev("x", NOUL_Q, provider="typesafe")
 
 
@@ -180,7 +194,7 @@ def test_malformed_200_is_retried(bad):
 @pytest.mark.parametrize("bad", MALFORMED_200)
 def test_malformed_200_gives_up_as_api_error(bad):
     with patch(POST, side_effect=lambda *a, **k: bad()) as post:
-        with pytest.raises(client.JevAPIError, match="Malformed"):
+        with pytest.raises(client.JevTransientError, match="Malformed"):
             client.call_jev("x", NOUL_Q, provider="typesafe", api_key="k", max_retries=3, sleep=lambda s: None)
     assert post.call_count == 3
 
@@ -206,7 +220,7 @@ MISMATCHED_ANSWERS = [
 @pytest.mark.parametrize("answers", MISMATCHED_ANSWERS)
 def test_answers_that_dont_match_questions_fail_without_retry(answers):
     with patch(POST, return_value=_resp(200, _with(answers=answers))) as post:
-        with pytest.raises(client.JevAPIError, match="doesn't match questions"):
+        with pytest.raises(client.JevResponseMismatch, match="doesn't match questions"):
             client.call_jev("x", NOUL_Q, provider="typesafe", api_key="k", sleep=lambda s: None)
     assert post.call_count == 1
 
@@ -216,14 +230,14 @@ def test_mismatched_answers_are_never_cached(tmp_path):
     with patch(POST, return_value=_resp(200, _with(answers={}))):
         with pytest.raises(client.JevAPIError):
             client.cached_call(cache, "x", NOUL_Q, provider="typesafe", api_key="k")
-    assert not (tmp_path / "jev").exists() or not any((tmp_path / "jev").iterdir())
+    assert not list(tmp_path.rglob("*.json"))
 
 
 # --- Regression tests: cache robustness ---------------------------------------
 
 
 def _overwrite_all_entries(tmp_path, content):
-    entries = list((tmp_path / "jev").glob("*.json"))
+    entries = list((tmp_path / "jev").rglob("*.json"))
     assert entries
     for path in entries:
         path.write_text(content)
@@ -243,6 +257,26 @@ def _overwrite_all_entries(tmp_path, content):
             '{"answers": {"q": {"type": "noul", "noul": 0.9}}, "model": "jev-1.13.0", "input_tokens": 1,'
             ' "attempts": 1, "latency_ms": 1, "provider": "typesafe", "new_field": 1}',
             id="unknown-field",
+        ),
+        pytest.param(
+            '{"answers": {"q": {"type": "noul", "noul": 0.9}}, "model": "jev-1.14.0", "input_tokens": 1,'
+            ' "attempts": 1, "latency_ms": 1, "provider": "typesafe"}',
+            id="model-not-allowed",
+        ),
+        pytest.param(
+            '{"answers": {"q": {"type": "noul", "noul": 0.9}}, "model": ["jev-1.13.0"], "input_tokens": 1,'
+            ' "attempts": 1, "latency_ms": 1, "provider": "typesafe"}',
+            id="model-not-a-string",
+        ),
+        pytest.param(
+            '{"answers": {"q": {"type": "noul", "noul": 0.9}}, "model": "jev-1.13.0", "input_tokens": "1",'
+            ' "attempts": 1, "latency_ms": 1, "provider": "typesafe"}',
+            id="str-tokens",
+        ),
+        pytest.param(
+            '{"answers": {"q": {"type": "noul", "noul": 0.9}}, "model": "jev-1.13.0", "input_tokens": true,'
+            ' "attempts": 1, "latency_ms": 1, "provider": "typesafe"}',
+            id="bool-tokens",
         ),
     ],
 )
@@ -283,7 +317,7 @@ def test_cache_hit_reports_no_attempts_or_latency(tmp_path):
 def test_non_json_state_fails_loudly_before_any_call(tmp_path):
     cache = DiskCache(tmp_path, "jev")
     with patch(POST) as post:
-        with pytest.raises(ValueError, match="plain JSON"):
+        with pytest.raises(client.JevValidationError, match="plain JSON"):
             client.cached_call(cache, object(), NOUL_Q, provider="typesafe", api_key="k")
     post.assert_not_called()
 
@@ -324,3 +358,158 @@ def test_unusable_retry_after_falls_back_to_backoff(value):
 def test_retry_after_ignored_for_other_retryable_statuses():
     [slept] = _sleeps_after(_resp(503, {}, {"Retry-After": "7"}))
     assert 1 <= slept <= 1.5
+
+
+# --- Regression tests: exception contract (fatal vs transient) ---------------
+
+
+def test_error_hierarchy():
+    for fatal in (client.JevModelMismatch, client.JevValidationError, client.JevAuthError, client.JevResponseMismatch):
+        assert issubclass(fatal, client.JevFatalError)
+    assert issubclass(client.JevFatalError, client.JevAPIError)
+    assert issubclass(client.JevTransientError, client.JevAPIError)
+    assert not issubclass(client.JevTransientError, client.JevFatalError)
+
+
+@pytest.mark.parametrize("status", [400, 404])
+def test_other_non_retryable_statuses_are_fatal(status):
+    sleeps = []
+    with patch(POST, return_value=_resp(status, {"error": {"message": "nope"}})) as post:
+        with pytest.raises(client.JevFatalError, match="nope") as info:
+            client.call_jev("x", NOUL_Q, provider="typesafe", api_key="k", sleep=sleeps.append)
+    assert not isinstance(info.value, client.JevTransientError)
+    assert post.call_count == 1
+    assert sleeps == []
+
+
+def test_422_is_a_fatal_validation_error():
+    with patch(POST, return_value=_resp(422, {"detail": {"message": "bad body"}})):
+        with pytest.raises(client.JevValidationError) as info:
+            client.call_jev("x", NOUL_Q, provider="typesafe", api_key="k", sleep=lambda s: None)
+    assert isinstance(info.value, client.JevFatalError)
+
+
+def test_unknown_provider_is_fatal():
+    with pytest.raises(client.JevFatalError):
+        client.resolve_provider("acme")
+
+
+@pytest.mark.parametrize("exc", [requests.exceptions.Timeout("read timed out"), requests.exceptions.ConnectionError("refused")])
+def test_network_error_is_retried(exc):
+    sleeps = []
+    with patch(POST, side_effect=[exc, _resp(200, _ok())]):
+        result = client.call_jev("x", NOUL_Q, provider="typesafe", api_key="k", sleep=sleeps.append)
+    assert result.attempts == 2
+    assert len(sleeps) == 1
+
+
+@pytest.mark.parametrize("exc", [requests.exceptions.Timeout("read timed out"), requests.exceptions.ConnectionError("refused")])
+def test_network_error_exhausted_is_transient(exc):
+    sleeps = []
+    with patch(POST, side_effect=exc) as post:
+        with pytest.raises(client.JevTransientError, match="Network error"):
+            client.call_jev("x", NOUL_Q, provider="typesafe", api_key="k", max_retries=3, sleep=sleeps.append)
+    assert post.call_count == 3
+    assert len(sleeps) == 2
+
+
+def test_5xx_exhausted_is_transient():
+    with patch(POST, return_value=_resp(529, {"detail": {"message": "overloaded"}})):
+        with pytest.raises(client.JevTransientError):
+            client.call_jev("x", NOUL_Q, provider="typesafe", api_key="k", max_retries=2, sleep=lambda s: None)
+
+
+def test_model_that_is_not_a_string_halts():
+    with patch(POST, return_value=_resp(200, _ok(["jev-1.13.0"]))):
+        with pytest.raises(client.JevModelMismatch):
+            client.call_jev("x", NOUL_Q, provider="typesafe", api_key="k")
+
+
+# --- Regression tests: request serialization ---------------------------------
+
+
+@pytest.mark.parametrize("state", [float("nan"), {"score": float("inf")}, object(), {"when": {1, 2}}])
+def test_unserializable_state_never_reaches_the_api(state):
+    sleeps = []
+    with patch(POST) as post:
+        with pytest.raises(client.JevValidationError):
+            client.call_jev(state, NOUL_Q, provider="typesafe", api_key="k", sleep=sleeps.append)
+    post.assert_not_called()
+    assert sleeps == []
+
+
+def test_body_is_serialized_once_across_retries():
+    responses = [_resp(503, {}), _resp(200, _ok())]
+    with patch(POST, side_effect=responses) as post, patch("adsaudit.judge.client.json.dumps", wraps=json.dumps) as dumps:
+        client.call_jev("x", NOUL_Q, provider="typesafe", api_key="k", sleep=lambda s: None)
+    assert post.call_count == 2
+    assert dumps.call_count == 1
+    first, second = (c.kwargs["data"] for c in post.call_args_list)
+    assert first == second
+
+
+def test_cached_call_rejects_nan_state(tmp_path):
+    with patch(POST) as post:
+        with pytest.raises(client.JevValidationError):
+            client.cached_call(DiskCache(tmp_path, "jev"), float("nan"), NOUL_Q, provider="typesafe", api_key="k")
+    post.assert_not_called()
+
+
+# --- Regression tests: cached_call ordering and write failures ---------------
+
+
+def test_cached_call_validates_questions_before_touching_the_cache(tmp_path):
+    cache = MagicMock()
+    with patch(POST) as post:
+        with pytest.raises(client.JevValidationError):
+            client.cached_call(cache, "x", {"q": {"type": "guess"}}, provider="typesafe", api_key="k")
+    cache.get.assert_not_called()
+    post.assert_not_called()
+
+
+def test_cache_write_failure_warns_and_returns_the_paid_result(tmp_path):
+    cache = DiskCache(tmp_path, "jev")
+    with patch(POST, return_value=_resp(200, _ok())), patch.object(cache, "put", side_effect=OSError("disk full")):
+        with pytest.warns(RuntimeWarning, match="disk full"):
+            result, hit = client.cached_call(cache, "x", NOUL_Q, provider="typesafe", api_key="k")
+    assert hit is False
+    assert result.answers == _ok()["answers"]
+
+
+def test_concurrent_cached_calls_do_not_raise(tmp_path):
+    cache = DiskCache(tmp_path, "jev")
+    errors = []
+
+    def worker():
+        try:
+            for _ in range(25):
+                client.cached_call(cache, "x", NOUL_Q, provider="typesafe", api_key="k")
+        except Exception as exc:  # noqa: BLE001
+            errors.append(exc)
+
+    with patch(POST, return_value=_resp(200, _ok())):
+        threads = [threading.Thread(target=worker) for _ in range(8)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+    assert errors == []
+
+
+# --- Regression tests: error message size -------------------------------------
+
+
+def test_error_bodies_are_truncated():
+    huge = "e" * 10_000
+    with patch(POST, return_value=_resp(400, {"error": {"message": huge}})):
+        with pytest.raises(client.JevFatalError) as info:
+            client.call_jev("x", NOUL_Q, provider="typesafe", api_key="k")
+    assert len(str(info.value)) < 700
+
+
+def test_mismatched_answer_dump_is_truncated():
+    answers = {f"q{i}": {"type": "noul", "noul": 0.5} for i in range(2000)}
+    with patch(POST, return_value=_resp(200, _with(answers=answers))):
+        with pytest.raises(client.JevResponseMismatch) as info:
+            client.call_jev("x", NOUL_Q, provider="typesafe", api_key="k")
+    assert len(str(info.value)) < 1200
