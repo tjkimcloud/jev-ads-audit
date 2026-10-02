@@ -1,26 +1,54 @@
 """Private-data guard: keeps workspace data out of the public repo.
 
-Blocks three things in anything about to be committed:
-  1. paths that only ever hold private data (workspaces/, private/, .env, databases)
-  2. files too large to be source code
-  3. any term from a blocklist stored OUTSIDE the repo. The blocklist names the
-     private brands, so it can't live in the repo itself. Violations report the
-     term's line number, never the term, so CI logs don't leak it either.
+Blocks, in anything about to be committed or pushed:
+  1. paths that only ever hold private data: any `workspaces/`, `private/`,
+     `cache/` or `media/` directory at any depth, `.env` files, databases
+  2. archives, office documents and binary files, whose contents can't be
+     scanned reliably
+  3. files too large to be source code
+  4. any term from a blocklist stored OUTSIDE the repo, in file contents, file
+     paths and commit messages. The blocklist names the private brands, so it
+     can't live in the repo itself. Violations report the term's line number,
+     never the term, and a path that contains a term is shown only as a hash,
+     so CI logs don't leak it either.
+
+Term matching ignores case, Unicode width variants, spaces and punctuation:
+"ZZ-Secret Brand" matches the term "zzsecretbrand". That costs the odd false
+positive across word boundaries; failing closed is the point.
 
 Standard library only: this runs inside a bare git hook.
 """
 
 from __future__ import annotations
 
+import hashlib
 import os
+import re
+import unicodedata
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
-BLOCKED_PREFIXES = ("workspaces/", "private/")
-BLOCKED_NAMES = (".env",)
-BLOCKED_SUFFIXES = (".db", ".db-wal", ".db-shm", ".sqlite", ".parquet")
+PRIVATE_DIRS = {"workspaces", "private", "cache", "media"}
+SECRETS_ALLOWED = {".env.example"}
+DATA_SUFFIXES = (".db", ".db-wal", ".db-shm", ".sqlite", ".sqlite3", ".parquet")
+OPAQUE_SUFFIXES = (
+    ".zip", ".gz", ".tgz", ".tar", ".7z", ".rar",
+    ".xlsx", ".xls", ".docx", ".doc", ".pptx", ".ppt", ".pdf",
+    ".key", ".numbers", ".pages",
+)
+IMAGE_SUFFIXES = (".png", ".jpg", ".jpeg", ".gif", ".webp", ".ico")
+IMAGE_DIRS = {"docs", "examples"}
+BINARY_SNIFF_BYTES = 8192
+MIN_TERM_LENGTH = 4
 MAX_FILE_BYTES = 1_000_000
 DEFAULT_BLOCKLIST = Path.home() / ".config" / "adsaudit" / "blocklist.txt"
+
+_SEPARATORS = re.compile(r"[\W_]+")
+
+
+class BlocklistError(ValueError):
+    """The blocklist is misconfigured. Messages never include a term."""
 
 
 @dataclass(frozen=True)
@@ -29,44 +57,126 @@ class Violation:
     reason: str
 
 
+def normalize(text: str) -> str:
+    return _SEPARATORS.sub("", unicodedata.normalize("NFKC", text).casefold())
+
+
 def load_blocklist(path: Path | None = None) -> list[str]:
-    path = path or Path(os.environ.get("ADSAUDIT_BLOCKLIST", DEFAULT_BLOCKLIST))
+    if path is None:
+        env = os.environ.get("ADSAUDIT_BLOCKLIST")
+        if env:
+            path = Path(env)
+            if not path.is_file():
+                raise BlocklistError("ADSAUDIT_BLOCKLIST is set but the file doesn't exist")
+        else:
+            path = DEFAULT_BLOCKLIST
     if not path.exists():
         return []
     terms = []
-    for line in path.read_text().splitlines():
+    for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
         line = line.strip()
-        if line and not line.startswith("#"):
-            terms.append(line)
+        if not line or line.startswith("#"):
+            continue
+        if len(normalize(line)) < MIN_TERM_LENGTH:
+            raise BlocklistError(
+                f"blocklist line {number}: term is shorter than {MIN_TERM_LENGTH} letters/digits "
+                "once spaces and punctuation are removed; short terms match too much"
+            )
+        terms.append(line)
     return terms
 
 
-def check_path(path: str) -> list[Violation]:
-    name = PurePosixPath(path).name
-    violations = []
-    if path.startswith(BLOCKED_PREFIXES):
-        violations.append(Violation(path, "private directory"))
-    if name in BLOCKED_NAMES:
-        violations.append(Violation(path, "secrets file"))
-    if name.endswith(BLOCKED_SUFFIXES):
-        violations.append(Violation(path, "database or data file"))
+def _matching_terms(text: str, terms: Iterable[str]) -> list[int]:
+    """1-based numbers of the terms found in text, after normalizing both."""
+    haystack = normalize(text)
+    return [n for n, term in enumerate(terms, start=1) if normalize(term) in haystack]
+
+
+def _redacted(path: str) -> str:
+    digest = hashlib.sha256(path.encode("utf-8", "surrogateescape")).hexdigest()[:10]
+    return f"<redacted path {digest}>"
+
+
+def display_path(path: str, terms: Sequence[str] = ()) -> str:
+    """The path as it may be printed: hashed if it contains a blocklist term."""
+    return _redacted(path) if _matching_terms(path, terms) else path
+
+
+def check_path(path: str, terms: Sequence[str] = ()) -> list[Violation]:
+    pure = PurePosixPath(path)
+    name = pure.name.casefold()
+    path_terms = _matching_terms(path, terms)
+    shown = _redacted(path) if path_terms else path
+
+    violations = [Violation(shown, f"path contains blocklist term #{n}") for n in path_terms]
+    if any(part.casefold() in PRIVATE_DIRS for part in pure.parts):
+        violations.append(Violation(shown, "private directory"))
+    if (name == ".env" or name.startswith(".env.")) and name not in SECRETS_ALLOWED:
+        violations.append(Violation(shown, "secrets file"))
+    if name.endswith(DATA_SUFFIXES):
+        violations.append(Violation(shown, "database or data file"))
+    if name.endswith(OPAQUE_SUFFIXES):
+        violations.append(Violation(shown, "archive or office file"))
     return violations
 
 
-def check_content(path: str, content: bytes, terms: list[str]) -> list[Violation]:
+def _is_allowed_image(path: str) -> bool:
+    pure = PurePosixPath(path)
+    return (
+        pure.name.casefold().endswith(IMAGE_SUFFIXES)
+        and len(pure.parts) > 1
+        and pure.parts[0] in IMAGE_DIRS
+    )
+
+
+def _decode_texts(content: bytes) -> list[str] | None:
+    """Text views of content to scan for terms, or None if it is binary."""
+    if content.startswith((b"\xff\xfe\x00\x00", b"\x00\x00\xfe\xff")):
+        return [content.decode("utf-32", errors="replace")]
+    if content.startswith((b"\xff\xfe", b"\xfe\xff")):
+        return [content.decode("utf-16", errors="replace")]
+    if b"\x00" in content[:BINARY_SNIFF_BYTES]:
+        return None
+    texts = [content.decode("utf-8", errors="ignore")]
+    try:
+        content.decode("utf-8")
+    except UnicodeDecodeError:
+        texts.append(content.decode("latin-1"))  # legacy 8-bit text: scan both readings
+    return texts
+
+
+def check_content(path: str, content: bytes, terms: Sequence[str]) -> list[Violation]:
+    shown = display_path(path, terms)
     violations = []
     if len(content) > MAX_FILE_BYTES:
-        violations.append(Violation(path, f"larger than {MAX_FILE_BYTES} bytes"))
-    text = content.decode("utf-8", errors="ignore").lower()
-    for number, term in enumerate(terms, start=1):
-        if term.lower() in text:
-            violations.append(Violation(path, f"contains blocklist term #{number}"))
+        violations.append(Violation(shown, f"larger than {MAX_FILE_BYTES} bytes"))
+
+    texts = _decode_texts(content)
+    if texts is None:
+        if not _is_allowed_image(path):
+            violations.append(Violation(shown, "binary file"))
+            return violations
+        # A demo image in docs/ or examples/: pixels can't be scanned, but
+        # embedded metadata can. Exact (case-insensitive) match only, since
+        # separator-stripping random bytes would invent matches.
+        raw = content.decode("latin-1").casefold()
+        found = [n for n, t in enumerate(terms, start=1) if normalize(t) in raw]
+    else:
+        found = sorted({n for text in texts for n in _matching_terms(text, terms)})
+    violations.extend(Violation(shown, f"contains blocklist term #{n}") for n in found)
     return violations
 
 
-def check_files(files: dict[str, bytes], terms: list[str]) -> list[Violation]:
+def check_message(label: str, message: str, terms: Sequence[str]) -> list[Violation]:
+    return [
+        Violation(label, f"commit message contains blocklist term #{n}")
+        for n in _matching_terms(message, terms)
+    ]
+
+
+def check_files(files: dict[str, bytes], terms: Sequence[str]) -> list[Violation]:
     violations = []
     for path, content in files.items():
-        violations.extend(check_path(path))
+        violations.extend(check_path(path, terms))
         violations.extend(check_content(path, content, terms))
     return violations

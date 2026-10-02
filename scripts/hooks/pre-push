@@ -1,0 +1,11 @@
+#!/bin/sh
+# Scans the full history before anything leaves the machine: a file committed
+# and later deleted is still pushed, and pre-commit doesn't run on merges,
+# cherry-picks or rebases.
+set -e
+if ! command -v gitleaks >/dev/null 2>&1; then
+  echo "gitleaks is not installed. Install it with: brew install gitleaks" >&2
+  exit 1
+fi
+gitleaks git --redact --no-banner
+python3 scripts/private_guard.py --history

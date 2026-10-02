@@ -1,0 +1,4 @@
+#!/bin/sh
+# Blocks commit messages that mention a private (blocklisted) term.
+set -e
+python3 scripts/private_guard.py --message "$1"
