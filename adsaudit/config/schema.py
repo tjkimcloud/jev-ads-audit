@@ -6,9 +6,9 @@ Validation runs on load, so a typo fails with its field path before any paid cal
 from __future__ import annotations
 
 from enum import StrEnum
-from typing import Literal
+from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
 class Channel(StrEnum):
@@ -16,6 +16,11 @@ class Channel(StrEnum):
     META = "meta"
     GOOGLE = "google"
     CHATGPT = "chatgpt"
+
+
+PosInt = Annotated[int, Field(strict=True, ge=1)]
+NonNegInt = Annotated[int, Field(strict=True, ge=0)]
+NonNegFloat = Annotated[float, Field(strict=True, ge=0, allow_inf_nan=False)]
 
 
 class _Strict(BaseModel):
@@ -26,6 +31,11 @@ class PlatformId(_Strict):
     id: str
     kind: Literal["page", "showcase", "legal_entity", "instagram", "display_name"]
     verified: bool = False
+
+    @field_validator("id", mode="before")
+    @classmethod
+    def _int_id_to_str(cls, v: Any) -> Any:
+        return str(v) if isinstance(v, int) and not isinstance(v, bool) else v
 
 
 class Brand(_Strict):
@@ -42,35 +52,41 @@ class Subject(_Strict):
 
 
 class ChannelSampling(_Strict):
-    pilot_per_brand: int | Literal["all"] = 15
-    full_per_brand: int | Literal["all"] = 100
-    lookback_months: int = 12
+    pilot_per_brand: PosInt | Literal["all"] = 15
+    full_per_brand: PosInt | Literal["all"] = 100
+    lookback_months: PosInt = 12
 
 
 class Budgets(_Strict):
-    per_run_usd: dict[str, float] = Field(default_factory=dict)
-    confirm_above_usd: float = 5.0
+    per_run_usd: dict[str, NonNegFloat] = Field(default_factory=dict)
+    confirm_above_usd: NonNegFloat = 5.0
 
 
 class Workspace(_Strict):
-    name: str
+    name: str = Field(min_length=1)
     subject: Subject
     brands: list[Brand]
-    channels: list[Channel]
+    channels: list[Channel] = Field(min_length=1)
     regions: list[str] = Field(default_factory=lambda: ["US"])
     sampling: dict[Channel, ChannelSampling] = Field(default_factory=dict)
     packs: list[str] = Field(default_factory=lambda: ["core"])
     providers: dict[str, str] = Field(default_factory=dict)
     budgets: Budgets = Field(default_factory=Budgets)
     alerts_enabled: bool = False
-    retention_days: int = 365
+    retention_days: PosInt = 365
     access: list[str] = Field(default_factory=list)
     digest_owner: str | None = None
-    review_capacity_minutes: int = 45
+    review_capacity_minutes: NonNegInt = 45
     prompts: list[str] = Field(default_factory=list)
 
     @model_validator(mode="after")
     def _check_brands(self) -> "Workspace":
+        dup_ch = sorted({c.value for c in self.channels if self.channels.count(c) > 1})
+        if dup_ch:
+            raise ValueError(f"duplicate channels: {dup_ch}")
+        stray = sorted(c.value for c in self.sampling if c not in self.channels)
+        if stray:
+            raise ValueError(f"sampling configured for channels not listed in 'channels': {stray}")
         names = [b.name for b in self.brands]
         dupes = sorted({n for n in names if names.count(n) > 1})
         if dupes:

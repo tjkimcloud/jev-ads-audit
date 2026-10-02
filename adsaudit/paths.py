@@ -31,6 +31,6 @@ def resolve_workspace(arg: str | None) -> WorkspacePaths:
     if not value:
         raise UserError("No workspace given. Pass --workspace PATH or set ADSAUDIT_WORKSPACE.")
     root = Path(value).expanduser().resolve()
-    if not (root / "workspace.yaml").exists():
+    if not (root / "workspace.yaml").is_file():
         raise UserError(f"{root} has no workspace.yaml")
     return WorkspacePaths(root)

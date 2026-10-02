@@ -2,14 +2,14 @@ from pathlib import Path
 
 import pytest
 
-from adsaudit.config.loader import WorkspaceConfigError, load_workspace
+from adsaudit.config.loader import SECRET_PATTERN, WorkspaceConfigError, load_workspace
 from adsaudit.config.schema import Channel
 
 ACME = Path(__file__).resolve().parents[1] / "examples" / "acme"
 
 
 def _write(tmp_path, text):
-    (tmp_path / "workspace.yaml").write_text(text)
+    (tmp_path / "workspace.yaml").write_text(text, encoding="utf-8")
     return tmp_path
 
 
@@ -67,3 +67,140 @@ def test_secret_in_config_is_rejected_without_echoing_it(tmp_path):
 def test_missing_file(tmp_path):
     with pytest.raises(WorkspaceConfigError):
         load_workspace(tmp_path)
+
+
+def test_yaml_syntax_error_does_not_echo_secret(tmp_path):
+    secret = "sk-" + "Q" * 30
+    with pytest.raises(WorkspaceConfigError) as exc:
+        load_workspace(_write(tmp_path, f"digest_owner: {secret}: [\n"))
+    assert "Q" * 10 not in str(exc.value)
+    assert "sk-Q" not in str(exc.value)
+
+
+def test_secret_in_comment_is_rejected(tmp_path):
+    secret = "sk-" + "a" * 24
+    with pytest.raises(WorkspaceConfigError) as exc:
+        load_workspace(_write(tmp_path, MINIMAL + f"# key {secret}\n"))
+    assert "Secrets belong in .env" in str(exc.value)
+
+
+def test_invalid_yaml_reports_line(tmp_path):
+    with pytest.raises(WorkspaceConfigError) as exc:
+        load_workspace(_write(tmp_path, "name: [unclosed\nother: 1\n"))
+    assert "line" in str(exc.value)
+
+
+SECRET_SAMPLES = [
+    "sk-" + "a" * 20,
+    "sk-ant-" + "a" * 20,
+    "sk_live_" + "a" * 16,
+    "rk_live_" + "a" * 16,
+    "apify_api_" + "a" * 12,
+    "fc-" + "a" * 16,
+    "AKIA" + "A" * 16,
+    "AIza" + "a" * 35,
+    "ghp_" + "a" * 30,
+    "github_pat_" + "a" * 30,
+    "xoxb-" + "a" * 12,
+    "Bearer " + "a" * 24,
+    "a1" * 32,
+]
+
+
+@pytest.mark.parametrize("sample", SECRET_SAMPLES)
+def test_secret_patterns_detected(sample):
+    assert SECRET_PATTERN.search(f"value: {sample}")
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["risk-assessment-framework-v2", "task-force-alpha-bravo-charlie", "desk-research-notes-2026"],
+)
+def test_secret_pattern_ignores_ordinary_slugs(text):
+    assert not SECRET_PATTERN.search(text)
+
+
+def test_non_utf8_file_rejected(tmp_path):
+    (tmp_path / "workspace.yaml").write_bytes(b"name: \xff\xfe\n")
+    with pytest.raises(WorkspaceConfigError) as exc:
+        load_workspace(tmp_path)
+    assert "UTF-8" in str(exc.value)
+
+
+def test_yaml_root_list_rejected(tmp_path):
+    with pytest.raises(WorkspaceConfigError):
+        load_workspace(_write(tmp_path, "- a\n- b\n"))
+
+
+def test_empty_file_mentions_required_fields(tmp_path):
+    with pytest.raises(WorkspaceConfigError) as exc:
+        load_workspace(_write(tmp_path, ""))
+    assert "name" in str(exc.value) and "brands" in str(exc.value)
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        "sampling: {linkedin: {full_per_brand: true}}\n",
+        "sampling: {linkedin: {full_per_brand: -5}}\n",
+        "sampling: {linkedin: {pilot_per_brand: 0}}\n",
+        "sampling: {linkedin: {lookback_months: 0}}\n",
+        "retention_days: 0\n",
+        "retention_days: true\n",
+        "review_capacity_minutes: -1\n",
+        "budgets: {confirm_above_usd: .nan}\n",
+        "budgets: {confirm_above_usd: -1}\n",
+        "budgets: {confirm_above_usd: true}\n",
+        "budgets: {per_run_usd: {apify: -2.0}}\n",
+        "budgets: {per_run_usd: {apify: .inf}}\n",
+    ],
+)
+def test_bad_numbers_rejected(tmp_path, extra):
+    with pytest.raises(WorkspaceConfigError):
+        load_workspace(_write(tmp_path, MINIMAL + extra))
+
+
+def test_all_and_ints_accepted(tmp_path):
+    ws = load_workspace(
+        _write(tmp_path, MINIMAL + "sampling: {linkedin: {pilot_per_brand: all, full_per_brand: 15}}\n")
+    )
+    s = ws.sampling_for(Channel.LINKEDIN)
+    assert (s.pilot_per_brand, s.full_per_brand) == ("all", 15)
+
+
+def test_unquoted_int_id_coerced_but_bool_rejected(tmp_path):
+    ok = MINIMAL.replace(
+        "{name: Comp, role: competitor}",
+        "{name: Comp, role: competitor, ids: {linkedin: [{id: 1234567890123456, kind: page}]}}",
+    )
+    ws = load_workspace(_write(tmp_path, ok))
+    assert ws.brands[1].ids[Channel.LINKEDIN][0].id == "1234567890123456"
+    bad = ok.replace("1234567890123456", "true")
+    with pytest.raises(WorkspaceConfigError):
+        load_workspace(_write(tmp_path, bad))
+
+
+def test_empty_name_rejected(tmp_path):
+    with pytest.raises(WorkspaceConfigError):
+        load_workspace(_write(tmp_path, MINIMAL.replace("name: t", 'name: ""')))
+
+
+def test_channels_must_be_non_empty_and_unique(tmp_path):
+    with pytest.raises(WorkspaceConfigError):
+        load_workspace(_write(tmp_path, MINIMAL.replace("[linkedin]", "[]")))
+    with pytest.raises(WorkspaceConfigError) as exc:
+        load_workspace(_write(tmp_path, MINIMAL.replace("[linkedin]", "[linkedin, linkedin]")))
+    assert "duplicate" in str(exc.value)
+
+
+def test_sampling_key_must_be_enabled_channel(tmp_path):
+    with pytest.raises(WorkspaceConfigError) as exc:
+        load_workspace(_write(tmp_path, MINIMAL + "sampling: {meta: {full_per_brand: 5}}\n"))
+    assert "meta" in str(exc.value)
+
+
+def test_duplicate_brand_names_rejected(tmp_path):
+    text = MINIMAL.replace("{name: Comp, role: competitor}", "{name: Comp, role: competitor}\n  - {name: Comp, role: competitor}")
+    with pytest.raises(WorkspaceConfigError) as exc:
+        load_workspace(_write(tmp_path, text))
+    assert "duplicate brand names" in str(exc.value)

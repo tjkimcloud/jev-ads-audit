@@ -3,9 +3,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Iterator
 from pathlib import Path
-from typing import Any
 
 import yaml
 from pydantic import ValidationError
@@ -13,8 +11,25 @@ from pydantic import ValidationError
 from adsaudit.config.schema import Workspace
 from adsaudit.errors import UserError
 
+_B = r"(?<![A-Za-z0-9_-])"
 SECRET_PATTERN = re.compile(
-    r"(sk-[A-Za-z0-9_\-]{16,}|apify_api_[A-Za-z0-9]{10,}|fc-[A-Za-z0-9]{16,}|AKIA[0-9A-Z]{16})"
+    "|".join(
+        _B + alt
+        for alt in (
+            r"sk-[A-Za-z0-9_\-]{16,}",
+            r"sk_live_[A-Za-z0-9]{16,}",
+            r"rk_live_[A-Za-z0-9]{16,}",
+            r"apify_api_[A-Za-z0-9]{10,}",
+            r"fc-[A-Za-z0-9]{16,}",
+            r"AKIA[0-9A-Z]{16}",
+            r"AIza[0-9A-Za-z_\-]{35}",
+            r"gh[pousr]_[A-Za-z0-9]{30,}",
+            r"github_pat_[A-Za-z0-9_]{30,}",
+            r"xox[abprs]-[A-Za-z0-9-]{10,}",
+            r"Bearer\s+[A-Za-z0-9._\-]{20,}",
+            r"[0-9a-fA-F]{64}(?![0-9a-fA-F])",
+        )
+    )
 )
 
 
@@ -22,31 +37,28 @@ class WorkspaceConfigError(UserError):
     pass
 
 
-def _strings(node: Any) -> Iterator[str]:
-    if isinstance(node, str):
-        yield node
-    elif isinstance(node, dict):
-        for key, value in node.items():
-            yield from _strings(key)
-            yield from _strings(value)
-    elif isinstance(node, list):
-        for item in node:
-            yield from _strings(item)
-
-
 def load_workspace(root: Path) -> Workspace:
     path = Path(root) / "workspace.yaml"
     if not path.exists():
         raise WorkspaceConfigError(f"No workspace.yaml in {root}")
     try:
-        raw = yaml.safe_load(path.read_text()) or {}
-    except yaml.YAMLError as exc:
-        raise WorkspaceConfigError(f"{path}: invalid YAML: {exc}") from None
+        text = path.read_text(encoding="utf-8")
+    except UnicodeDecodeError:
+        raise WorkspaceConfigError(f"{path} must be UTF-8 encoded") from None
 
-    if any(SECRET_PATTERN.search(s) for s in _strings(raw)):
+    # Scan raw text first: catches secrets in comments and keeps them out of YAML error snippets.
+    if SECRET_PATTERN.search(text):
         raise WorkspaceConfigError(
             f"{path}: a value looks like an API key. Secrets belong in .env, never in workspace.yaml."
         )
+
+    try:
+        raw = yaml.safe_load(text) or {}
+    except yaml.YAMLError as exc:
+        mark = getattr(exc, "problem_mark", None)
+        where = f"line {mark.line + 1}, column {mark.column + 1}: " if mark else ""
+        problem = getattr(exc, "problem", None) or "invalid YAML"
+        raise WorkspaceConfigError(f"{path}: invalid YAML at {where}{problem}") from None
 
     try:
         return Workspace.model_validate(raw)
