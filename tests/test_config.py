@@ -69,12 +69,50 @@ def test_missing_file(tmp_path):
         load_workspace(tmp_path)
 
 
-def test_yaml_syntax_error_does_not_echo_secret(tmp_path):
-    secret = "sk-" + "Q" * 30
+def test_yaml_syntax_error_does_not_echo_values(tmp_path):
+    token = "Zq9" + "x" * 25  # not a recognised secret shape
     with pytest.raises(WorkspaceConfigError) as exc:
-        load_workspace(_write(tmp_path, f"digest_owner: {secret}: [\n"))
-    assert "Q" * 10 not in str(exc.value)
-    assert "sk-Q" not in str(exc.value)
+        load_workspace(_write(tmp_path, f"digest_owner: {token}: [\n"))
+    assert token not in str(exc.value)
+    assert "line" in str(exc.value)
+
+
+def test_yaml_tag_problem_is_redacted(tmp_path):
+    token = "Zq9" + "x" * 25
+    with pytest.raises(WorkspaceConfigError) as exc:
+        load_workspace(_write(tmp_path, f"name: !{token} x\n"))
+    assert token not in str(exc.value)
+    assert "invalid YAML" in str(exc.value)
+    assert "at invalid YAML" not in str(exc.value)
+
+
+def test_secret_error_reports_line_number_only(tmp_path):
+    secret = "sk-" + "a" * 24
+    with pytest.raises(WorkspaceConfigError) as exc:
+        load_workspace(_write(tmp_path, f"name: t\n\n# {secret}\n"))
+    assert "line 3" in str(exc.value)
+    assert secret not in str(exc.value)
+
+
+def test_long_key_masked_in_validation_error(tmp_path):
+    key = "Zq9" + "x" * 30
+    with pytest.raises(WorkspaceConfigError) as exc:
+        load_workspace(_write(tmp_path, MINIMAL + f"{key}: 1\n"))
+    assert key not in str(exc.value)
+    assert "<long key>" in str(exc.value)
+
+
+def test_empty_brand_and_subject_names_rejected(tmp_path):
+    with pytest.raises(WorkspaceConfigError):
+        load_workspace(_write(tmp_path, MINIMAL.replace("subject: {name: Sub}", 'subject: {name: ""}')))
+    with pytest.raises(WorkspaceConfigError):
+        load_workspace(_write(tmp_path, MINIMAL.replace("{name: Comp,", '{name: "",')))
+
+
+def test_workspace_yaml_directory_rejected(tmp_path):
+    (tmp_path / "workspace.yaml").mkdir()
+    with pytest.raises(WorkspaceConfigError):
+        load_workspace(tmp_path)
 
 
 def test_secret_in_comment_is_rejected(tmp_path):
@@ -168,16 +206,23 @@ def test_all_and_ints_accepted(tmp_path):
     assert (s.pilot_per_brand, s.full_per_brand) == ("all", 15)
 
 
-def test_unquoted_int_id_coerced_but_bool_rejected(tmp_path):
-    ok = MINIMAL.replace(
+def _with_id(raw_id):
+    return MINIMAL.replace(
         "{name: Comp, role: competitor}",
-        "{name: Comp, role: competitor, ids: {linkedin: [{id: 1234567890123456, kind: page}]}}",
+        "{name: Comp, role: competitor, ids: {linkedin: [{id: %s, kind: page}]}}" % raw_id,
     )
-    ws = load_workspace(_write(tmp_path, ok))
-    assert ws.brands[1].ids[Channel.LINKEDIN][0].id == "1234567890123456"
-    bad = ok.replace("1234567890123456", "true")
-    with pytest.raises(WorkspaceConfigError):
-        load_workspace(_write(tmp_path, bad))
+
+
+@pytest.mark.parametrize("raw_id", ["1234567890123456", "0123", "0x1F", "1:30", "1_000", "true", "1.5"])
+def test_unquoted_platform_id_rejected(tmp_path, raw_id):
+    with pytest.raises(WorkspaceConfigError) as exc:
+        load_workspace(_write(tmp_path, _with_id(raw_id)))
+    assert "quoted" in str(exc.value)
+
+
+def test_quoted_platform_id_loads(tmp_path):
+    ws = load_workspace(_write(tmp_path, _with_id('"0123"')))
+    assert ws.brands[1].ids[Channel.LINKEDIN][0].id == "0123"
 
 
 def test_empty_name_rejected(tmp_path):

@@ -39,7 +39,7 @@ class WorkspaceConfigError(UserError):
 
 def load_workspace(root: Path) -> Workspace:
     path = Path(root) / "workspace.yaml"
-    if not path.exists():
+    if not path.is_file():
         raise WorkspaceConfigError(f"No workspace.yaml in {root}")
     try:
         text = path.read_text(encoding="utf-8")
@@ -47,24 +47,33 @@ def load_workspace(root: Path) -> Workspace:
         raise WorkspaceConfigError(f"{path} must be UTF-8 encoded") from None
 
     # Scan raw text first: catches secrets in comments and keeps them out of YAML error snippets.
-    if SECRET_PATTERN.search(text):
+    match = SECRET_PATTERN.search(text)
+    if match:
+        line = text.count("\n", 0, match.start()) + 1
         raise WorkspaceConfigError(
-            f"{path}: a value looks like an API key. Secrets belong in .env, never in workspace.yaml."
+            f"{path}: line {line}: a value looks like an API key. Secrets belong in .env, never in workspace.yaml."
         )
 
     try:
         raw = yaml.safe_load(text) or {}
     except yaml.YAMLError as exc:
         mark = getattr(exc, "problem_mark", None)
-        where = f"line {mark.line + 1}, column {mark.column + 1}: " if mark else ""
-        problem = getattr(exc, "problem", None) or "invalid YAML"
-        raise WorkspaceConfigError(f"{path}: invalid YAML at {where}{problem}") from None
+        where = f" at line {mark.line + 1}, column {mark.column + 1}" if mark else ""
+        problem = getattr(exc, "problem", None) or ""
+        if re.search(r"\S{20,}", problem):
+            problem = "<redacted>"
+        detail = f": {problem}" if problem else ""
+        raise WorkspaceConfigError(f"{path}: invalid YAML{where}{detail}") from None
 
     try:
         return Workspace.model_validate(raw)
     except ValidationError as exc:
+        def _seg(p: object) -> str:
+            text = str(p)
+            return "<long key>" if len(text) > 24 else text
+
         lines = [
-            f"  {'.'.join(str(p) for p in err['loc']) or '(root)'}: {err['msg']}"
+            f"  {'.'.join(_seg(p) for p in err['loc']) or '(root)'}: {err['msg']}"
             for err in exc.errors()
         ]
         raise WorkspaceConfigError(f"{path} is invalid:\n" + "\n".join(lines)) from None

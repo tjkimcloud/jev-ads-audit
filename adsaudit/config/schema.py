@@ -34,19 +34,22 @@ class PlatformId(_Strict):
 
     @field_validator("id", mode="before")
     @classmethod
-    def _int_id_to_str(cls, v: Any) -> Any:
-        return str(v) if isinstance(v, int) and not isinstance(v, bool) else v
+    def _id_must_be_quoted_string(cls, v: Any) -> Any:
+        # YAML 1.1 reads 0123, 0x1F, 1:30, 1_000 as numbers; coercing them back would hit the wrong page.
+        if not isinstance(v, str):
+            raise ValueError('platform IDs must be quoted strings, e.g. id: "100000000000001"')
+        return v
 
 
 class Brand(_Strict):
-    name: str
+    name: str = Field(min_length=1)
     role: Literal["subject", "competitor"]
     ids: dict[Channel, list[PlatformId]] = Field(default_factory=dict)
     notes: str = ""
 
 
 class Subject(_Strict):
-    name: str
+    name: str = Field(min_length=1)
     positioning: str = ""
     proof_points_path: str | None = None
 
