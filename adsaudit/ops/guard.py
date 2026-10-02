@@ -8,9 +8,12 @@ Blocks, in anything about to be committed or pushed:
   3. files too large to be source code
   4. any term from a blocklist stored OUTSIDE the repo, in file contents, file
      paths, commit and tag messages, and branch/tag names. The blocklist names
-     the private brands, so it can't live in the repo itself. Violations report
-     the term's line number, never the term, and a path or ref name that
-     contains a term is shown only as a hash, so CI logs don't leak it either.
+     the private brands, so it can't live in the repo itself. Violations name
+     a term only as "#N", its position among the blocklist's terms (blank and
+     comment lines don't count), never the term itself. A path or ref name
+     that contains a term is shown only as a hash salted with the blocklist,
+     so CI logs neither leak it nor let anyone dictionary-check it.
+     Locally (CI unset), ADSAUDIT_SHOW_PATHS=1 prints them in plain text.
 
 Term matching ignores case, Unicode width variants, spaces and punctuation:
 "ZZ-Secret Brand" matches the term "zzsecretbrand". That costs the odd false
@@ -22,6 +25,7 @@ Standard library only: this runs inside a bare git hook.
 from __future__ import annotations
 
 import hashlib
+import hmac
 import os
 import re
 import unicodedata
@@ -92,21 +96,31 @@ def _matching_terms(text: str, terms: Iterable[str]) -> list[int]:
     return [n for n, term in enumerate(terms, start=1) if normalize(term) in haystack]
 
 
-def _redacted(text: str, kind: str = "path") -> str:
-    digest = hashlib.sha256(text.encode("utf-8", "surrogateescape")).hexdigest()[:10]
+def _show_plain() -> bool:
+    """Local debugging only: never honoured when CI is set."""
+    return "CI" not in os.environ and os.environ.get("ADSAUDIT_SHOW_PATHS") == "1"
+
+
+def _redacted(text: str, terms: Sequence[str], kind: str = "path") -> str:
+    if _show_plain():
+        return text
+    # Keyed by the blocklist, so a public CI log's hash can't be checked
+    # against a list of guessed client names.
+    key = hashlib.sha256("\n".join(terms).encode("utf-8")).digest()
+    digest = hmac.new(key, text.encode("utf-8", "surrogateescape"), hashlib.sha256).hexdigest()[:10]
     return f"<redacted {kind} {digest}>"
 
 
 def display_path(path: str, terms: Sequence[str] = ()) -> str:
     """The path as it may be printed: hashed if it contains a blocklist term."""
-    return _redacted(path) if _matching_terms(path, terms) else path
+    return _redacted(path, terms) if _matching_terms(path, terms) else path
 
 
 def check_path(path: str, terms: Sequence[str] = ()) -> list[Violation]:
     pure = PurePosixPath(path)
     name = pure.name.casefold()
     path_terms = _matching_terms(path, terms)
-    shown = _redacted(path) if path_terms else path
+    shown = _redacted(path, terms) if path_terms else path
 
     violations = [Violation(shown, f"path contains blocklist term #{n}") for n in path_terms]
     if any(part.casefold() in PRIVATE_DIRS for part in pure.parts):
@@ -120,7 +134,7 @@ def check_path(path: str, terms: Sequence[str] = ()) -> list[Violation]:
     return violations
 
 
-def _is_allowed_image(path: str) -> bool:
+def is_allowed_image(path: str) -> bool:
     pure = PurePosixPath(path)
     return (
         pure.name.casefold().endswith(IMAGE_SUFFIXES)
@@ -145,17 +159,18 @@ def _decode_texts(content: bytes) -> list[str] | None:
     return texts
 
 
-def check_content(path: str, content: bytes, terms: Sequence[str]) -> list[Violation]:
-    shown = display_path(path, terms)
-    violations = []
+def content_reasons(content: bytes, terms: Sequence[str], allow_image: bool = False) -> list[str]:
+    """Why content is blocked. Depends only on the bytes and whether the path
+    may hold a demo image, so callers can cache it per blob."""
+    reasons = []
     if len(content) > MAX_FILE_BYTES:
-        violations.append(Violation(shown, f"larger than {MAX_FILE_BYTES} bytes"))
+        reasons.append(f"larger than {MAX_FILE_BYTES} bytes")
 
     texts = _decode_texts(content)
     if texts is None:
-        if not _is_allowed_image(path):
-            violations.append(Violation(shown, "binary file"))
-            return violations
+        if not allow_image:
+            reasons.append("binary file")
+            return reasons
         # A demo image in docs/ or examples/: pixels can't be scanned, but
         # embedded metadata can. Exact (case-insensitive) match only, since
         # separator-stripping random bytes would invent matches.
@@ -163,13 +178,21 @@ def check_content(path: str, content: bytes, terms: Sequence[str]) -> list[Viola
         found = [n for n, t in enumerate(terms, start=1) if normalize(t) in raw]
     else:
         found = sorted({n for text in texts for n in _matching_terms(text, terms)})
-    violations.extend(Violation(shown, f"contains blocklist term #{n}") for n in found)
-    return violations
+    reasons.extend(f"contains blocklist term #{n}" for n in found)
+    return reasons
+
+
+def check_content(path: str, content: bytes, terms: Sequence[str]) -> list[Violation]:
+    reasons = content_reasons(content, terms, is_allowed_image(path))
+    if not reasons:
+        return []
+    shown = display_path(path, terms)
+    return [Violation(shown, reason) for reason in reasons]
 
 
 def display_ref(name: str, terms: Sequence[str] = ()) -> str:
     """The ref name as it may be printed: hashed if it contains a blocklist term."""
-    return _redacted(name, "ref") if _matching_terms(name, terms) else name
+    return _redacted(name, terms, "ref") if _matching_terms(name, terms) else name
 
 
 def check_ref(name: str, terms: Sequence[str]) -> list[Violation]:

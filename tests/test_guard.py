@@ -1,6 +1,8 @@
 import os
+import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -13,6 +15,7 @@ from adsaudit.ops.guard import (
     check_message,
     check_path,
     check_ref,
+    display_path,
     load_blocklist,
 )
 
@@ -94,13 +97,23 @@ def _commit(repo, message="test commit"):
     _git(repo, "commit", "-q", "-m", message)
 
 
-def _guard(tmp_path, repo, *args, blocklist_terms=(TERM,), env_extra=None):
+CONTROLLED_ENV = ("CI", "ADSAUDIT_SHOW_PATHS", "ADSAUDIT_REQUIRE_BLOCKLIST", "ADSAUDIT_BLOCKLIST")
+
+
+def _base_env(**extra):
+    """os.environ minus the variables that change guard behaviour, plus extra."""
+    env = {k: v for k, v in os.environ.items() if k not in CONTROLLED_ENV}
+    env.update(extra)
+    return env
+
+
+def _guard(tmp_path, repo, *args, blocklist_terms=(TERM,), env_extra=None, stdin=None):
     blocklist = tmp_path / "blocklist.txt"
     blocklist.write_text("\n".join(blocklist_terms) + "\n")
-    env = {**os.environ, "ADSAUDIT_BLOCKLIST": str(blocklist), **(env_extra or {})}
+    env = _base_env(ADSAUDIT_BLOCKLIST=str(blocklist), **(env_extra or {}))
     return subprocess.run(
         [sys.executable, str(GUARD), *args],
-        cwd=repo, env=env, capture_output=True, text=True,
+        cwd=repo, env=env, input=stdin, capture_output=True, text=True,
     )
 
 
@@ -438,10 +451,23 @@ def test_message_file_with_term_fails(tmp_path):
     assert TERM not in _out(result).lower()
 
 
-def test_message_file_ignores_comment_lines(tmp_path):
+def test_message_file_scans_comment_lines(tmp_path):
     repo = _init_repo(tmp_path)
     msg = tmp_path / "COMMIT_EDITMSG"
     msg.write_text("Add report\n# zzsecretbrand mentioned in a comment\n")
+    result = _guard(tmp_path, repo, "--message", str(msg))
+    assert result.returncode == 1, _out(result)
+    assert TERM not in _out(result).lower()
+
+
+def test_message_file_stops_at_scissors_line(tmp_path):
+    repo = _init_repo(tmp_path)
+    msg = tmp_path / "COMMIT_EDITMSG"
+    msg.write_text(
+        "Add report\n"
+        "# ------------------------ >8 ------------------------\n"
+        "diff --git a/notes.md b/notes.md\n-old zzsecretbrand line\n"
+    )
     result = _guard(tmp_path, repo, "--message", str(msg))
     assert result.returncode == 0, _out(result)
 
@@ -502,19 +528,20 @@ def test_history_passes_with_clean_refs_and_tags(tmp_path):
     assert result.returncode == 0, _out(result)
 
 
-def _guard_stdin(tmp_path, repo, stdin, *args):
-    blocklist = tmp_path / "blocklist.txt"
-    blocklist.write_text(TERM + "\n")
-    env = {**os.environ, "ADSAUDIT_BLOCKLIST": str(blocklist)}
-    return subprocess.run([sys.executable, str(GUARD), "--refs-from-stdin", *args],
-                          cwd=repo, env=env, input=stdin, capture_output=True, text=True)
+ZERO = "0" * 40
+
+
+def _repo_with_commit(tmp_path):
+    repo = _init_repo(tmp_path)
+    _stage(repo, "README.md", "public\n")
+    _commit(repo, "initial")
+    return repo, _git(repo, "rev-parse", "HEAD").stdout.decode().strip()
 
 
 def test_pre_push_stdin_local_ref_with_term_blocked(tmp_path):
-    repo = _init_repo(tmp_path)
-    sha = "a" * 40
-    result = _guard_stdin(tmp_path, repo,
-                          f"refs/heads/zzsecretbrand {sha} refs/heads/main {'0' * 40}\n")
+    repo, sha = _repo_with_commit(tmp_path)
+    result = _guard(tmp_path, repo, "--pre-push",
+                    stdin=f"refs/heads/zzsecretbrand {sha} refs/heads/main {ZERO}\n")
     output = _out(result)
     assert result.returncode == 1, output
     assert "ref name contains blocklist term #1" in output
@@ -522,19 +549,274 @@ def test_pre_push_stdin_local_ref_with_term_blocked(tmp_path):
 
 
 def test_pre_push_stdin_remote_ref_with_term_blocked(tmp_path):
-    repo = _init_repo(tmp_path)
-    sha = "a" * 40
-    result = _guard_stdin(tmp_path, repo,
-                          f"refs/heads/main {sha} refs/heads/ZZ_Secret_Brand {'0' * 40}\n")
+    repo, sha = _repo_with_commit(tmp_path)
+    result = _guard(tmp_path, repo, "--pre-push",
+                    stdin=f"refs/heads/main {sha} refs/heads/ZZ_Secret_Brand {ZERO}\n")
     assert result.returncode == 1, _out(result)
     assert "secret" not in _out(result).lower()
 
 
 def test_pre_push_stdin_clean_refs_pass(tmp_path):
-    repo = _init_repo(tmp_path)
-    sha = "a" * 40
-    stdin = (f"refs/heads/main {sha} refs/heads/main {'0' * 40}\n"
-             f"(delete) {'0' * 40} refs/heads/old {sha}\n")
-    result = _guard_stdin(tmp_path, repo, stdin)
+    repo, sha = _repo_with_commit(tmp_path)
+    stdin = (f"refs/heads/main {sha} refs/heads/main {ZERO}\n"
+             f"(delete) {ZERO} refs/heads/old {sha}\n")
+    result = _guard(tmp_path, repo, "--pre-push", stdin=stdin)
     assert result.returncode == 0, _out(result)
-    assert _guard_stdin(tmp_path, repo, "").returncode == 0
+    assert _guard(tmp_path, repo, "--pre-push", stdin="").returncode == 0
+
+
+def test_pre_push_scans_sha_not_reachable_from_any_ref(tmp_path):
+    repo, _ = _repo_with_commit(tmp_path)
+    _stage(repo, "notes.md", "client zzsecretbrand\n")
+    _commit(repo, "oops")
+    leaked = _git(repo, "rev-parse", "HEAD").stdout.decode().strip()
+    _git(repo, "reset", "-q", "--hard", "HEAD~1")
+    assert _guard(tmp_path, repo, "--history").returncode == 0  # only the reflog has it
+    result = _guard(tmp_path, repo, "--pre-push",
+                    stdin=f"refs/heads/leak {leaked} refs/heads/leak {ZERO}\n")
+    output = _out(result)
+    assert result.returncode == 1, output
+    assert "contains blocklist term #1" in output
+    assert TERM not in output.lower()
+
+
+def test_pre_push_unknown_sha_is_a_violation(tmp_path):
+    repo, _ = _repo_with_commit(tmp_path)
+    result = _guard(tmp_path, repo, "--pre-push",
+                    stdin=f"refs/heads/x {'a' * 40} refs/heads/x {ZERO}\n")
+    assert result.returncode == 1, _out(result)
+    assert "unreadable entry" in result.stdout
+
+
+# History: merges, stash, tags on blobs/trees, tag name headers
+
+def test_history_catches_content_introduced_only_by_a_merge(tmp_path):
+    repo, _ = _repo_with_commit(tmp_path)
+    _git(repo, "checkout", "-q", "-b", "side")
+    _stage(repo, "side.md", "side\n")
+    _commit(repo, "side")
+    _git(repo, "checkout", "-q", "-")
+    _stage(repo, "main.md", "main\n")
+    _commit(repo, "main")
+    _git(repo, "merge", "-q", "--no-commit", "side")
+    _stage(repo, "evil.md", "client zzsecretbrand\n")  # exists only in the merge commit
+    _commit(repo, "merge side")
+    _git(repo, "rm", "-q", "evil.md")
+    _commit(repo, "remove")
+    result = _guard(tmp_path, repo, "--history")
+    assert result.returncode == 1, _out(result)
+    assert "contains blocklist term #1" in result.stdout
+
+
+def test_history_ignores_stash(tmp_path):
+    repo, _ = _repo_with_commit(tmp_path)
+    _write(repo, "README.md", "local notes on zzsecretbrand\n")
+    _git(repo, "stash", "-q")
+    assert _git(repo, "rev-parse", "--verify", "-q", "refs/stash").returncode == 0
+    result = _guard(tmp_path, repo, "--history")
+    assert result.returncode == 0, _out(result)
+
+
+def test_history_scans_tag_pointing_at_blob(tmp_path):
+    repo, _ = _repo_with_commit(tmp_path)
+    _write(repo, "loose.txt", "client zzsecretbrand\n")
+    blob = _git(repo, "hash-object", "-w", "loose.txt").stdout.decode().strip()
+    (repo / "loose.txt").unlink()
+    _git(repo, "tag", "blobtag", blob)
+    result = _guard(tmp_path, repo, "--history")
+    assert result.returncode == 1, _out(result)
+    assert "contains blocklist term #1" in result.stdout
+    assert TERM not in _out(result).lower()
+
+
+def test_history_scans_annotated_tag_pointing_at_tree(tmp_path):
+    repo, _ = _repo_with_commit(tmp_path)
+    _write(repo, "x/workspaces/a.yaml", "name: a\n")
+    _git(repo, "add", "x")
+    tree = _git(repo, "write-tree").stdout.decode().strip()
+    _git(repo, "rm", "-q", "-r", "--cached", "x")
+    _git(repo, "tag", "-a", "-m", "a tree", "treetag", tree)
+    result = _guard(tmp_path, repo, "--history")
+    assert result.returncode == 1, _out(result)
+    assert "private directory" in result.stdout
+
+
+def test_history_checks_tag_name_header_inside_tag_object(tmp_path):
+    repo, sha = _repo_with_commit(tmp_path)
+    tag_obj = (f"object {sha}\ntype commit\ntag ZZSecretBrand-internal\n"
+               "tagger T <t@example.com> 1700000000 +0000\n\nclean message\n")
+    tag_sha = subprocess.run(["git", "mktag"], cwd=repo, input=tag_obj, text=True,
+                             capture_output=True, check=True).stdout.strip()
+    _git(repo, "update-ref", "refs/tags/v1", tag_sha)
+    result = _guard(tmp_path, repo, "--history")
+    output = _out(result)
+    assert result.returncode == 1, output
+    assert "ref name contains blocklist term #1" in output
+    assert TERM not in output.lower()
+
+
+# Redaction display
+
+def test_show_paths_prints_plain_path_locally(tmp_path):
+    repo = _init_repo(tmp_path)
+    _stage(repo, "zzsecretbrand_notes.md", "clean\n")
+    result = _guard(tmp_path, repo, "--staged", env_extra={"ADSAUDIT_SHOW_PATHS": "1"})
+    assert result.returncode == 1
+    assert "BLOCKED zzsecretbrand_notes.md:" in result.stdout
+
+
+def test_show_paths_is_ignored_in_ci(tmp_path):
+    repo = _init_repo(tmp_path)
+    _stage(repo, "zzsecretbrand_notes.md", "clean\n")
+    result = _guard(tmp_path, repo, "--staged", env_extra={"ADSAUDIT_SHOW_PATHS": "1", "CI": "true"})
+    assert result.returncode == 1
+    assert "<redacted path" in result.stdout
+    assert TERM not in _out(result).lower()
+
+
+def test_redaction_hash_is_salted_with_blocklist(monkeypatch):
+    monkeypatch.delenv("ADSAUDIT_SHOW_PATHS", raising=False)
+    import hashlib
+    one = display_path("zzsecretbrand.md", [TERM])
+    two = display_path("zzsecretbrand.md", [TERM, "otherterm"])
+    assert one.startswith("<redacted path ") and two.startswith("<redacted path ")
+    assert one != two
+    unsalted = hashlib.sha256(b"zzsecretbrand.md").hexdigest()[:10]
+    assert unsalted not in one
+
+
+# Required blocklist
+
+def test_required_blocklist_with_empty_file_fails(tmp_path):
+    repo, _ = _repo_with_commit(tmp_path)
+    empty = tmp_path / "empty.txt"
+    empty.write_text("# only a comment\n\n")
+    env = _base_env(ADSAUDIT_BLOCKLIST=str(empty), ADSAUDIT_REQUIRE_BLOCKLIST="1")
+    result = subprocess.run([sys.executable, str(GUARD), "--all"], cwd=repo, env=env,
+                            capture_output=True, text=True)
+    assert result.returncode == 1
+    assert "blocklist required" in result.stderr
+    env.pop("ADSAUDIT_REQUIRE_BLOCKLIST")
+    result = subprocess.run([sys.executable, str(GUARD), "--all"], cwd=repo, env=env,
+                            capture_output=True, text=True)
+    assert result.returncode == 0
+    assert "warning: no blocklist" in result.stderr
+
+
+# The real hook scripts, end to end. gitleaks is stubbed with a no-op script
+# earlier on PATH so these tests exercise our hooks, not gitleaks.
+
+def _hooked_repo(tmp_path):
+    repo, _ = _repo_with_commit(tmp_path)
+    for sub in ("scripts", "adsaudit"):
+        shutil.copytree(REPO_ROOT / sub, repo / sub, ignore=shutil.ignore_patterns("__pycache__"))
+    with open(repo / ".git" / "info" / "exclude", "a") as f:
+        f.write("scripts/\nadsaudit/\n")  # untracked copies the hooks run from
+    _git(repo, "config", "core.hooksPath", "scripts/hooks")
+    stub_dir = tmp_path / "stubbin"
+    stub_dir.mkdir()
+    stub = stub_dir / "gitleaks"
+    # Records its arguments (one per line) so tests can check what the hook passed.
+    stub.write_text(f'#!/bin/sh\nprintf "%s\\n" "$@" > "{stub_dir}/gitleaks-args"\nexit 0\n')
+    stub.chmod(0o755)
+    remote = tmp_path / "remote.git"
+    subprocess.run(["git", "init", "-q", "--bare", str(remote)], check=True)
+    _git(repo, "remote", "add", "origin", str(remote))
+    blocklist = tmp_path / "blocklist.txt"
+    blocklist.write_text(TERM + "\n")
+    env = _base_env(ADSAUDIT_BLOCKLIST=str(blocklist),
+                    PATH=f"{stub_dir}{os.pathsep}{os.environ['PATH']}")
+    return repo, env, remote
+
+
+def _hooked_git(repo, env, *args):
+    # No core.hooksPath override here: the repo's scripts/hooks must run.
+    cmd = ["git", "-c", "user.name=Test", "-c", "user.email=test@example.com",
+           "-c", "commit.gpgsign=false", *args]
+    return subprocess.run(cmd, cwd=repo, env=env, capture_output=True, text=True)
+
+
+def test_commit_msg_hook_blocks_term_end_to_end(tmp_path):
+    repo, env, _ = _hooked_repo(tmp_path)
+    _write(repo, "notes.md", "clean\n")
+    _hooked_git(repo, env, "add", "notes.md")
+    result = _hooked_git(repo, env, "commit", "-q", "-m", "Notes for ZZ Secret Brand")
+    assert result.returncode != 0, _out(result)
+    assert "commit message contains blocklist term #1" in _out(result)
+    assert TERM not in _out(result).lower()
+    result = _hooked_git(repo, env, "commit", "-q", "-m", "Add notes")
+    assert result.returncode == 0, _out(result)
+
+
+def test_pre_commit_hook_blocks_private_path_end_to_end(tmp_path):
+    repo, env, _ = _hooked_repo(tmp_path)
+    _write(repo, "workspaces/a.yaml", "name: a\n")
+    _hooked_git(repo, env, "add", "-f", "workspaces/a.yaml")
+    result = _hooked_git(repo, env, "commit", "-q", "-m", "add data")
+    assert result.returncode != 0, _out(result)
+    assert "private directory" in _out(result)
+
+
+def test_pre_push_hook_blocks_unreferenced_sha_end_to_end(tmp_path):
+    repo, env, remote = _hooked_repo(tmp_path)
+    result = _hooked_git(repo, env, "push", "-q", "origin", "HEAD:refs/heads/main")
+    assert result.returncode == 0, _out(result)
+    _stage(repo, "notes.md", "client zzsecretbrand\n")
+    _commit(repo, "oops")
+    leaked = _git(repo, "rev-parse", "HEAD").stdout.decode().strip()
+    _git(repo, "reset", "-q", "--hard", "HEAD~1")
+    result = _hooked_git(repo, env, "push", "-q", "origin", f"{leaked}:refs/heads/leak")
+    output = _out(result)
+    assert result.returncode != 0, output
+    assert "contains blocklist term #1" in output
+    assert TERM not in output.lower()
+    refs = subprocess.run(["git", "for-each-ref"], cwd=remote, capture_output=True, text=True).stdout
+    assert "refs/heads/leak" not in refs
+
+
+def test_pre_push_hook_blocks_ref_name_end_to_end(tmp_path):
+    repo, env, remote = _hooked_repo(tmp_path)
+    result = _hooked_git(repo, env, "push", "-q", "origin", "HEAD:refs/heads/zzsecretbrand-wip")
+    assert result.returncode != 0, _out(result)
+    assert "ref name contains blocklist term #1" in _out(result)
+
+
+def test_pre_push_hook_passes_pushed_sha_to_gitleaks(tmp_path):
+    repo, env, _ = _hooked_repo(tmp_path)
+    sha = _git(repo, "rev-parse", "HEAD").stdout.decode().strip()
+    result = _hooked_git(repo, env, "push", "-q", "origin", f"{sha}:refs/heads/main")
+    assert result.returncode == 0, _out(result)
+    args = (tmp_path / "stubbin" / "gitleaks-args").read_text().splitlines()
+    log_opts = next(a for a in args if a.startswith("--log-opts="))
+    # A trailing space becomes an empty git argument: git fails, gitleaks scans
+    # 0 commits and still reports "no leaks found".
+    assert log_opts == f"--log-opts=--full-history --all {sha}"
+
+
+# Performance: history scan must stay fast (one git log + one cat-file process).
+
+def _fast_import_repo(repo, commits):
+    stream = []
+    for i in range(1, commits + 1):
+        msg = f"commit {i}\n".encode()
+        stream.append(b"commit refs/heads/main\n")
+        stream.append(f"committer T <t@example.com> {1700000000 + i} +0000\n".encode())
+        stream.append(b"data %d\n%s" % (len(msg), msg))
+        for j in range(3):
+            body = (f"line {i} of public notes\n" * 20).encode() + b"#" * j
+            stream.append(f"M 100644 inline src/mod{(i * 3 + j) % 50}/file{j}.py\n".encode())
+            stream.append(b"data %d\n%s\n" % (len(body), body))
+    subprocess.run(["git", "fast-import", "--quiet"], cwd=repo, input=b"".join(stream), check=True)
+
+
+def test_history_scan_of_300_commits_is_fast(tmp_path):
+    repo = _init_repo(tmp_path)
+    setup_start = time.monotonic()
+    _fast_import_repo(repo, 300)
+    if time.monotonic() - setup_start > 10:
+        pytest.skip("git is too slow here to time the scan meaningfully")
+    start = time.monotonic()
+    result = _guard(tmp_path, repo, "--history")
+    elapsed = time.monotonic() - start
+    assert result.returncode == 0, _out(result)
+    assert elapsed < 3.0, f"--history took {elapsed:.2f}s on 300 commits"
