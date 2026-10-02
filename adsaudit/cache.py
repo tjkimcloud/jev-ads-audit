@@ -13,7 +13,16 @@ from typing import Any
 
 
 def cache_key(*parts: Any) -> str:
-    canonical = json.dumps(parts, sort_keys=True, separators=(",", ":"), ensure_ascii=False, default=str)
+    """SHA-256 of the parts as canonical JSON (dict keys sorted).
+
+    Parts must be plain JSON: anything else raises ValueError rather than being hashed by
+    its str(), which can embed a memory address (never hits) or collide. Lists and tuples
+    serialize the same, so they hash the same; that is intended.
+    """
+    try:
+        canonical = json.dumps(parts, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    except TypeError as exc:
+        raise ValueError(f"cache key parts must be plain JSON: {exc}") from exc
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 

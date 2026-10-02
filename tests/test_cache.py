@@ -1,3 +1,5 @@
+import pytest
+
 from adsaudit.cache import DiskCache, cache_key
 
 
@@ -23,3 +25,8 @@ def test_corrupt_entry_reads_as_miss(tmp_path):
     cache.put(key, {"ok": True})
     (tmp_path / "jev" / f"{key}.json").write_text("{not json")
     assert cache.get(key) is None
+
+
+def test_non_json_parts_fail_loudly():
+    with pytest.raises(ValueError, match="plain JSON"):
+        cache_key("jev", object())
