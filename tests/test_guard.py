@@ -706,7 +706,7 @@ def test_required_blocklist_with_empty_file_fails(tmp_path):
 # The real hook scripts, end to end. gitleaks is stubbed with a no-op script
 # earlier on PATH so these tests exercise our hooks, not gitleaks.
 
-def _hooked_repo(tmp_path):
+def _hooked_repo(tmp_path, stub_gitleaks=True):
     repo, _ = _repo_with_commit(tmp_path)
     for sub in ("scripts", "adsaudit"):
         shutil.copytree(REPO_ROOT / sub, repo / sub, ignore=shutil.ignore_patterns("__pycache__"))
@@ -715,7 +715,7 @@ def _hooked_repo(tmp_path):
     _git(repo, "config", "core.hooksPath", "scripts/hooks")
     stub_dir = tmp_path / "stubbin"
     stub_dir.mkdir()
-    stub = stub_dir / "gitleaks"
+    stub = stub_dir / ("gitleaks" if stub_gitleaks else "unused-stub")
     # Records its arguments (one per line) so tests can check what the hook passed.
     stub.write_text(f'#!/bin/sh\nprintf "%s\\n" "$@" > "{stub_dir}/gitleaks-args"\nexit 0\n')
     stub.chmod(0o755)
@@ -790,7 +790,111 @@ def test_pre_push_hook_passes_pushed_sha_to_gitleaks(tmp_path):
     log_opts = next(a for a in args if a.startswith("--log-opts="))
     # A trailing space becomes an empty git argument: git fails, gitleaks scans
     # 0 commits and still reports "no leaks found".
-    assert log_opts == f"--log-opts=--full-history --all {sha}"
+    assert log_opts == f"--log-opts=--full-history --all -m {sha}"
+
+
+def test_pre_push_hook_stops_when_git_cannot_list_the_push(tmp_path):
+    repo, env, _ = _hooked_repo(tmp_path)
+    bogus = "ab" * 20  # well-formed but not an object here
+    result = subprocess.run(["sh", "scripts/hooks/pre-push"], cwd=repo, env=env, capture_output=True,
+                            text=True, input=f"refs/heads/x {bogus} refs/heads/x {ZERO}\n")
+    assert result.returncode != 0, _out(result)
+    assert not (tmp_path / "stubbin" / "gitleaks-args").exists()  # gitleaks never ran
+
+
+def _fake_github_token():
+    # Built at runtime so this file never contains a token-shaped literal.
+    import random
+    import string
+    rng = random.Random(7)
+    return "ghp" + "_" + "".join(rng.choice(string.ascii_letters + string.digits) for _ in range(36))
+
+
+@pytest.mark.skipif(shutil.which("gitleaks") is None, reason="needs the real gitleaks")
+def test_pre_push_hook_gitleaks_scans_merge_only_content(tmp_path):
+    repo, env, remote = _hooked_repo(tmp_path, stub_gitleaks=False)
+    _git(repo, "checkout", "-q", "-b", "side")
+    _stage(repo, "side.md", "side\n")
+    _commit(repo, "side")
+    _git(repo, "checkout", "-q", "-")
+    _stage(repo, "main.md", "main\n")
+    _commit(repo, "main")
+    _git(repo, "merge", "-q", "--no-commit", "side")
+    _stage(repo, "settings.py", f'token = "{_fake_github_token()}"\n')  # only in the merge
+    _commit(repo, "merge side")
+    _git(repo, "rm", "-q", "settings.py")
+    _commit(repo, "remove")
+    result = _hooked_git(repo, env, "push", "-q", "origin", "HEAD:refs/heads/main")
+    assert result.returncode != 0, _out(result)
+    assert "leaks found" in _out(result)
+    refs = subprocess.run(["git", "for-each-ref"], cwd=remote, capture_output=True, text=True).stdout
+    assert "refs/heads/main" not in refs
+
+
+# Raw commit objects
+
+def _write_raw_commit(repo, body: bytes):
+    sha = subprocess.run([*GIT, "hash-object", "-t", "commit", "-w", "--literally", "--stdin"], cwd=repo,
+                         input=body, capture_output=True, check=True).stdout.decode().strip()
+    _git(repo, "update-ref", "refs/heads/main", sha)
+
+
+def _raw_commit_base(repo):
+    tree = _git(repo, "rev-parse", "HEAD^{tree}").stdout.decode().strip()
+    parent = _git(repo, "rev-parse", "HEAD").stdout.decode().strip()
+    who = b"T <t@example.com> 1700000000 +0000"
+    return (f"tree {tree}\nparent {parent}\n".encode() + b"author " + who + b"\ncommitter " + who + b"\n")
+
+
+def test_history_scans_extra_commit_headers(tmp_path):
+    repo, _ = _repo_with_commit(tmp_path)
+    _git(repo, "branch", "-M", "main")
+    _write_raw_commit(repo, _raw_commit_base(repo) + b"x-client ZZSecretBrand\n\nclean message\n")
+    result = _guard(tmp_path, repo, "--history")
+    assert result.returncode == 1, _out(result)
+    assert "commit message contains blocklist term #1" in result.stdout
+    assert TERM not in _out(result).lower()
+
+
+def test_history_scans_message_past_a_nul_byte(tmp_path):
+    repo, _ = _repo_with_commit(tmp_path)
+    _git(repo, "branch", "-M", "main")
+    _write_raw_commit(repo, _raw_commit_base(repo) + b"\nclean subject\x00 zzsecretbrand\n")
+    result = _guard(tmp_path, repo, "--history")
+    assert result.returncode == 1, _out(result)
+    assert TERM not in _out(result).lower()
+
+
+def test_author_and_committer_lines_are_not_scanned(tmp_path):
+    repo, _ = _repo_with_commit(tmp_path)
+    _git(repo, "branch", "-M", "main")
+    tree = _git(repo, "rev-parse", "HEAD^{tree}").stdout.decode().strip()
+    who = b"ZZSecretBrand Person <p@example.com> 1700000000 +0000"
+    _write_raw_commit(repo, f"tree {tree}\n".encode() + b"author " + who + b"\ncommitter " + who + b"\n\nok\n")
+    result = _guard(tmp_path, repo, "--history")
+    assert result.returncode == 0, _out(result)
+
+
+# Pre-push deletions and output escaping
+
+def test_pre_push_allows_deleting_remote_ref_named_with_term(tmp_path):
+    repo, sha = _repo_with_commit(tmp_path)
+    result = _guard(tmp_path, repo, "--pre-push", stdin=f"(delete) {ZERO} refs/heads/zzsecretbrand {sha}\n")
+    assert result.returncode == 0, _out(result)
+
+
+def test_control_characters_in_paths_are_escaped(tmp_path):
+    repo = _init_repo(tmp_path)
+    blob = subprocess.run([*GIT, "hash-object", "-w", "--stdin"], cwd=repo, input=b"x\n",
+                          capture_output=True, check=True).stdout.decode().strip()
+    for name in ("workspaces/a\nBLOCKED fake.yaml", "workspaces/b\u202eyaml.txt"):
+        _git(repo, "update-index", "--add", "--cacheinfo", f"100644,{blob},{name}")
+    result = _guard(tmp_path, repo, "--staged")
+    assert result.returncode == 1, _out(result)
+    lines = result.stdout.splitlines()
+    assert sum(line.startswith("BLOCKED") for line in lines) == 2, result.stdout
+    assert "workspaces/a\\nBLOCKED fake.yaml" in result.stdout
+    assert "\u202e" not in result.stdout and "\\u202e" in result.stdout
 
 
 # Performance: history scan must stay fast (one git log + one cat-file process).

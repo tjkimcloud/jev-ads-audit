@@ -18,8 +18,11 @@ working tree, so what's checked is exactly what would be committed or pushed.
 Every object is read through one `git cat-file --batch` process, and history
 is listed with a single `git log`, so a full scan stays fast.
 
-Author and committer names/emails are not checked: they're people, not client
-brands, and checking them would mostly produce false positives.
+Commits and annotated tags are scanned as raw objects: the message plus every
+header (encoding, mergetag, signatures, anything unusual), including text after
+a NUL byte that `git log` would cut off. Author, committer and tagger lines are
+skipped: they're people, not client brands, and would mostly be false positives.
+Tree, parent, object and type lines are only object ids.
 """
 
 from __future__ import annotations
@@ -29,6 +32,7 @@ import os
 import re
 import subprocess
 import sys
+import unicodedata
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -52,6 +56,10 @@ SHA_RE = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")  # SHA-1 or SHA-256
 ZERO_RE = re.compile(r"0+")
 # What --history covers. The stash is local scratch space and is never pushed.
 HISTORY_REVS = ("--exclude=refs/stash", "--all")
+# Raw object header lines that aren't scanned (see the module docstring). A tag's
+# own `tag <name>` line is checked as a ref name instead.
+COMMIT_SKIP_HEADERS = {b"tree", b"parent", b"author", b"committer"}
+TAG_SKIP_HEADERS = {b"object", b"type", b"tagger", b"tag"}
 
 
 def _git(*args: str) -> bytes:
@@ -191,22 +199,42 @@ def _history_files(revs: list[str]) -> list[tuple[str, str, str]]:
     return out
 
 
-def _check_commit_messages(revs: list[str], terms: list[str]) -> list[Violation]:
+def _object_text(raw: bytes, skip: set[bytes]) -> str:
+    """A raw commit/tag object minus the skipped header lines, as text to scan.
+
+    Continuation lines (a multi-line header such as gpgsig or mergetag) start
+    with a space, so they're kept. Bytes that aren't UTF-8 are also read as
+    Latin-1, since the object may declare another encoding.
+    """
+    header, _, message = raw.partition(b"\n\n")
+    kept = [line for line in header.split(b"\n") if line.split(b" ", 1)[0] not in skip]
+    body = b"\n".join(kept) + b"\n\n" + message
+    texts = [body.decode("utf-8", "ignore")]
+    try:
+        body.decode("utf-8")
+    except UnicodeDecodeError:
+        texts.append(body.decode("latin-1"))
+    return "\n".join(texts)
+
+
+def _check_commit_objects(scanner: Scanner, revs: list[str]) -> list[Violation]:
     violations = []
-    log = _git("log", *revs, "--no-color", "--format=%H%x00%B%x00").split(b"\0")
-    for i in range(0, len(log) - 1, 2):
-        sha = log[i].decode().strip()
-        violations.extend(check_message(f"commit {sha[:10]}", log[i + 1].decode("utf-8", "replace"), terms))
+    for sha in _git("rev-list", *revs).decode().split():
+        obj = scanner.reader.read(sha)
+        label = f"commit {sha[:10]}"
+        if obj is None or obj[0] != "commit":
+            violations.append(Violation(label, "unreadable entry"))
+            continue
+        violations.extend(check_message(label, _object_text(obj[1], COMMIT_SKIP_HEADERS), scanner.terms))
     return violations
 
 
-def _parse_tag(data: bytes) -> tuple[dict[str, str], str]:
-    header, _, message = data.partition(b"\n\n")
-    fields = {}
-    for line in header.decode("utf-8", "replace").splitlines():
+def _tag_fields(data: bytes) -> dict[str, str]:
+    fields: dict[str, str] = {}
+    for line in data.partition(b"\n\n")[0].decode("utf-8", "replace").splitlines():
         key, _, value = line.partition(" ")
         fields.setdefault(key, value)
-    return fields, message.decode("utf-8", "replace")
+    return fields
 
 
 def _check_ref_target(scanner: Scanner, sha: str, label: str, seen: set[str]) -> list[Violation]:
@@ -226,9 +254,10 @@ def _check_ref_target(scanner: Scanner, sha: str, label: str, seen: set[str]) ->
             break
         kind, data = obj
         if kind == "tag":
-            fields, message = _parse_tag(data)
+            fields = _tag_fields(data)
             violations.extend(check_ref(fields.get("tag", ""), terms))
-            violations.extend(check_message(label, message, terms, kind="tag message"))
+            violations.extend(check_message(label, _object_text(data, TAG_SKIP_HEADERS), terms,
+                                            kind="tag message"))
             sha = fields.get("object", "")
         elif kind == "blob":
             violations.extend(Violation(label, r) for r in content_reasons(data, terms))
@@ -273,7 +302,7 @@ def check_history(scanner: Scanner, pushed: list[str] = ()) -> list[Violation]:
         if (path, blob) not in done:
             done.add((path, blob))
             violations.extend(scanner.entry(path, blob, where=f"commit {commit[:10]}"))
-    violations.extend(_check_commit_messages(revs, terms))
+    violations.extend(_check_commit_objects(scanner, revs))
     return violations
 
 
@@ -285,11 +314,12 @@ def check_pre_push(scanner: Scanner, stdin: bytes) -> list[Violation]:
         if len(fields) != 4:
             continue
         local_ref, local_sha, remote_ref = (os.fsdecode(f) for f in fields[:3])
-        for name in (local_ref, remote_ref):
-            if name != "(delete)":
-                violations.extend(check_ref(name, scanner.terms))
         if ZERO_RE.fullmatch(local_sha):
-            continue  # a deletion pushes no objects
+            # A deletion pushes no objects and no new name: removing a remote
+            # ref whose name leaks a term is exactly what should be allowed.
+            continue
+        violations.extend(check_ref(local_ref, scanner.terms))
+        violations.extend(check_ref(remote_ref, scanner.terms))
         if SHA_RE.fullmatch(local_sha):
             pushed.append(local_sha)
         else:
@@ -308,6 +338,16 @@ def check_message_file(path: str, terms: list[str]) -> list[Violation]:
             break
         lines.append(line)
     return check_message("commit message", "\n".join(lines), terms)
+
+
+def _printable(text: str) -> str:
+    """Escape control and format characters (newlines, bidi overrides) so a
+    crafted path or ref can't forge or disguise output lines."""
+    return "".join(
+        ch.encode("unicode_escape").decode("ascii")
+        if unicodedata.category(ch) in ("Cc", "Cf", "Zl", "Zp") else ch
+        for ch in text
+    )
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -352,7 +392,7 @@ def main(argv: list[str] | None = None) -> int:
                 violations = check_pre_push(scanner, stdin)
 
     for v in violations:
-        print(f"BLOCKED {v.path}: {v.reason}")
+        print(f"BLOCKED {_printable(v.path)}: {v.reason}")
     if violations:
         print(f"\nPrivate-data guard failed: {len(violations)} problem(s).", file=sys.stderr)
         return 1

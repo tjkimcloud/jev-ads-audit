@@ -14,7 +14,15 @@ fi
 # Pushed local shas (skipping deletions), so gitleaks also sees unreferenced commits.
 # Space-joined with no trailing space: gitleaks splits --log-opts on spaces, and
 # an empty argument makes git fail while gitleaks still reports "no leaks found".
-log_opts=$(printf '%s\n' "$refs" | awk 'BEGIN { o = "--full-history --all" }
+# -m: `git log -p` shows no diff for merge commits, so without it content added
+# only in a merge (conflict resolution, evil merge) is never scanned.
+log_opts=$(printf '%s\n' "$refs" | awk 'BEGIN { o = "--full-history --all -m" }
   NF == 4 && $2 !~ /^0+$/ { o = o " " $2 } END { print o }')
+# gitleaks reports "no leaks found" even when its git log call fails, so make
+# sure git can list exactly these revisions first. ($log_opts is split on purpose.)
+if ! git rev-list $log_opts >/dev/null; then
+  echo "pre-push: git could not list the commits being pushed; refusing to push." >&2
+  exit 1
+fi
 gitleaks git --redact --no-banner --log-opts="$log_opts"
 printf '%s\n' "$refs" | python3 scripts/private_guard.py --pre-push
