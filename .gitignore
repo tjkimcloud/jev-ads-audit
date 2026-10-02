@@ -1,0 +1,21 @@
+# Real data never leaves your machine
+workspaces/
+private/
+.env
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.parquet
+cache/
+media/
+
+# Python / tooling
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+dist/
+build/
+*.egg-info/
+.DS_Store
