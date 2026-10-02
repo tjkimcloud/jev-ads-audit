@@ -6,6 +6,9 @@
   --history       check every file version and commit message reachable from
                   any ref (pre-push hook, CI)
   --message FILE  check a commit message file (commit-msg hook)
+  --refs-from-stdin
+                  check the local and remote ref names git hands the pre-push
+                  hook on stdin ("<local ref> <local sha> <remote ref> <remote sha>")
 
 File contents always come from git objects (the index or a commit), never the
 working tree, so what's checked is exactly what would be committed or pushed.
@@ -28,7 +31,9 @@ from adsaudit.ops.guard import (  # noqa: E402
     check_content,
     check_message,
     check_path,
+    check_ref,
     display_path,
+    display_ref,
     load_blocklist,
 )
 
@@ -115,6 +120,60 @@ def check_history(terms: list[str]) -> list[Violation]:
             sha = log[i].decode().strip()
             message = log[i + 1].decode("utf-8", errors="replace")
             violations.extend(check_message(f"commit {sha[:10]}", message, terms))
+
+    violations.extend(check_ref_names(terms))
+    violations.extend(check_tag_messages(terms))
+    return violations
+
+
+def _for_each_ref(fmt: str, *patterns: str) -> list[str]:
+    # git forbids control characters and spaces in ref names, so one line per ref is safe.
+    raw = _git("for-each-ref", f"--format={fmt}", *patterns)
+    return [os.fsdecode(line) for line in raw.splitlines() if line.strip()]
+
+
+def _ref_names() -> list[str]:
+    return _for_each_ref("%(refname)")
+
+
+def check_ref_names(terms: list[str]) -> list[Violation]:
+    """Every local branch, tag and other ref name."""
+    return [v for name in _ref_names() for v in check_ref(name, terms)]
+
+
+def _tag_message(raw: bytes) -> str:
+    """The message of a raw tag object: everything after the header's blank line."""
+    _, _, message = raw.partition(b"\n\n")
+    return message.decode("utf-8", errors="replace")
+
+
+def check_tag_messages(terms: list[str]) -> list[Violation]:
+    """Annotated tag messages, following tags that point at other tags."""
+    violations = []
+    seen: set[str] = set()
+    for entry in _for_each_ref("%(objecttype) %(objectname) %(refname)", "refs/tags"):
+        objtype, sha, ref = entry.split(" ", 2)
+        label = f"tag {display_ref(ref, terms)}"
+        while objtype == "tag" and sha not in seen:
+            seen.add(sha)
+            body = _git("cat-file", "tag", sha)
+            violations.extend(check_message(label, _tag_message(body), terms, kind="tag message"))
+            header = body.partition(b"\n\n")[0].decode("utf-8", errors="replace").splitlines()
+            fields = dict(line.split(" ", 1) for line in header if " " in line)
+            objtype, sha = fields.get("type", ""), fields.get("object", "")
+    return violations
+
+
+def check_refs_from_stdin(terms: list[str]) -> list[Violation]:
+    """Ref names from pre-push stdin: both the local ref and the remote ref it updates."""
+    violations = []
+    for line in sys.stdin.buffer.read().splitlines():
+        fields = line.split()
+        if len(fields) != 4:
+            continue
+        for name in (os.fsdecode(fields[0]), os.fsdecode(fields[2])):
+            if name != "(delete)":
+                violations.extend(check_ref(name, terms))
     return violations
 
 
@@ -136,6 +195,7 @@ def main(argv: list[str] | None = None) -> int:
     mode.add_argument("--all", action="store_true")
     mode.add_argument("--history", action="store_true")
     mode.add_argument("--message", metavar="FILE")
+    mode.add_argument("--refs-from-stdin", action="store_true")
     args = parser.parse_args(argv)
     sys.stdout.reconfigure(errors="backslashreplace")  # undecodable path bytes must not crash output
 
@@ -160,6 +220,8 @@ def main(argv: list[str] | None = None) -> int:
         violations = check_all(terms)
     elif args.history:
         violations = check_history(terms)
+    elif args.refs_from_stdin:
+        violations = check_refs_from_stdin(terms)
     else:
         violations = check_message_file(args.message, terms)
 

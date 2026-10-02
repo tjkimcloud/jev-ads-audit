@@ -7,10 +7,10 @@ Blocks, in anything about to be committed or pushed:
      scanned reliably
   3. files too large to be source code
   4. any term from a blocklist stored OUTSIDE the repo, in file contents, file
-     paths and commit messages. The blocklist names the private brands, so it
-     can't live in the repo itself. Violations report the term's line number,
-     never the term, and a path that contains a term is shown only as a hash,
-     so CI logs don't leak it either.
+     paths, commit and tag messages, and branch/tag names. The blocklist names
+     the private brands, so it can't live in the repo itself. Violations report
+     the term's line number, never the term, and a path or ref name that
+     contains a term is shown only as a hash, so CI logs don't leak it either.
 
 Term matching ignores case, Unicode width variants, spaces and punctuation:
 "ZZ-Secret Brand" matches the term "zzsecretbrand". That costs the odd false
@@ -92,9 +92,9 @@ def _matching_terms(text: str, terms: Iterable[str]) -> list[int]:
     return [n for n, term in enumerate(terms, start=1) if normalize(term) in haystack]
 
 
-def _redacted(path: str) -> str:
-    digest = hashlib.sha256(path.encode("utf-8", "surrogateescape")).hexdigest()[:10]
-    return f"<redacted path {digest}>"
+def _redacted(text: str, kind: str = "path") -> str:
+    digest = hashlib.sha256(text.encode("utf-8", "surrogateescape")).hexdigest()[:10]
+    return f"<redacted {kind} {digest}>"
 
 
 def display_path(path: str, terms: Sequence[str] = ()) -> str:
@@ -167,11 +167,22 @@ def check_content(path: str, content: bytes, terms: Sequence[str]) -> list[Viola
     return violations
 
 
-def check_message(label: str, message: str, terms: Sequence[str]) -> list[Violation]:
-    return [
-        Violation(label, f"commit message contains blocklist term #{n}")
-        for n in _matching_terms(message, terms)
-    ]
+def display_ref(name: str, terms: Sequence[str] = ()) -> str:
+    """The ref name as it may be printed: hashed if it contains a blocklist term."""
+    return _redacted(name, "ref") if _matching_terms(name, terms) else name
+
+
+def check_ref(name: str, terms: Sequence[str]) -> list[Violation]:
+    """Branch and tag names are pushed too, so they can leak a term."""
+    shown = display_ref(name, terms)
+    return [Violation(shown, f"ref name contains blocklist term #{n}") for n in _matching_terms(name, terms)]
+
+
+def check_message(
+    label: str, message: str, terms: Sequence[str], kind: str = "commit message"
+) -> list[Violation]:
+    """kind names what's checked in the reason, e.g. "commit message" or "tag message"."""
+    return [Violation(label, f"{kind} contains blocklist term #{n}") for n in _matching_terms(message, terms)]
 
 
 def check_files(files: dict[str, bytes], terms: Sequence[str]) -> list[Violation]:

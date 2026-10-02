@@ -12,6 +12,7 @@ from adsaudit.ops.guard import (
     check_files,
     check_message,
     check_path,
+    check_ref,
     load_blocklist,
 )
 
@@ -443,3 +444,97 @@ def test_message_file_ignores_comment_lines(tmp_path):
     msg.write_text("Add report\n# zzsecretbrand mentioned in a comment\n")
     result = _guard(tmp_path, repo, "--message", str(msg))
     assert result.returncode == 0, _out(result)
+
+
+# Ref names and tag messages
+
+def test_check_ref_redacts_and_numbers_term():
+    violations = check_ref("refs/heads/feature/ZZ-Secret-Brand", ["other", TERM])
+    assert len(violations) == 1
+    assert violations[0].reason == "ref name contains blocklist term #2"
+    assert violations[0].path.startswith("<redacted ref ")
+    assert "secret" not in violations[0].path.lower()
+    assert check_ref("refs/heads/main", [TERM]) == []
+
+
+def test_history_blocks_branch_named_with_term(tmp_path):
+    repo = _init_repo(tmp_path)
+    _stage(repo, "README.md", "public\n")
+    _commit(repo, "initial")
+    _git(repo, "branch", "zzsecretbrand-audit")
+    result = _guard(tmp_path, repo, "--history")
+    output = _out(result)
+    assert result.returncode == 1, output
+    assert "ref name contains blocklist term #1" in output
+    assert TERM not in output.lower()
+
+
+def test_history_blocks_tag_named_with_term(tmp_path):
+    repo = _init_repo(tmp_path)
+    _stage(repo, "README.md", "public\n")
+    _commit(repo, "initial")
+    _git(repo, "tag", "ZZSecretBrand-v1")
+    result = _guard(tmp_path, repo, "--history")
+    assert result.returncode == 1, _out(result)
+    assert TERM not in _out(result).lower()
+
+
+def test_history_blocks_annotated_tag_message_with_term(tmp_path):
+    repo = _init_repo(tmp_path)
+    _stage(repo, "README.md", "public\n")
+    _commit(repo, "initial")
+    _git(repo, "tag", "-a", "v1.0", "-m", "Release for ZZ Secret Brand")
+    result = _guard(tmp_path, repo, "--history")
+    output = _out(result)
+    assert result.returncode == 1, output
+    assert "tag message contains blocklist term #1" in output
+    assert TERM not in output.lower()
+
+
+def test_history_passes_with_clean_refs_and_tags(tmp_path):
+    repo = _init_repo(tmp_path)
+    _stage(repo, "README.md", "public\n")
+    _commit(repo, "initial")
+    _git(repo, "branch", "feature/clean")
+    _git(repo, "tag", "-a", "v1.0", "-m", "First release")
+    _git(repo, "tag", "light")
+    result = _guard(tmp_path, repo, "--history")
+    assert result.returncode == 0, _out(result)
+
+
+def _guard_stdin(tmp_path, repo, stdin, *args):
+    blocklist = tmp_path / "blocklist.txt"
+    blocklist.write_text(TERM + "\n")
+    env = {**os.environ, "ADSAUDIT_BLOCKLIST": str(blocklist)}
+    return subprocess.run([sys.executable, str(GUARD), "--refs-from-stdin", *args],
+                          cwd=repo, env=env, input=stdin, capture_output=True, text=True)
+
+
+def test_pre_push_stdin_local_ref_with_term_blocked(tmp_path):
+    repo = _init_repo(tmp_path)
+    sha = "a" * 40
+    result = _guard_stdin(tmp_path, repo,
+                          f"refs/heads/zzsecretbrand {sha} refs/heads/main {'0' * 40}\n")
+    output = _out(result)
+    assert result.returncode == 1, output
+    assert "ref name contains blocklist term #1" in output
+    assert TERM not in output.lower()
+
+
+def test_pre_push_stdin_remote_ref_with_term_blocked(tmp_path):
+    repo = _init_repo(tmp_path)
+    sha = "a" * 40
+    result = _guard_stdin(tmp_path, repo,
+                          f"refs/heads/main {sha} refs/heads/ZZ_Secret_Brand {'0' * 40}\n")
+    assert result.returncode == 1, _out(result)
+    assert "secret" not in _out(result).lower()
+
+
+def test_pre_push_stdin_clean_refs_pass(tmp_path):
+    repo = _init_repo(tmp_path)
+    sha = "a" * 40
+    stdin = (f"refs/heads/main {sha} refs/heads/main {'0' * 40}\n"
+             f"(delete) {'0' * 40} refs/heads/old {sha}\n")
+    result = _guard_stdin(tmp_path, repo, stdin)
+    assert result.returncode == 0, _out(result)
+    assert _guard_stdin(tmp_path, repo, "").returncode == 0
