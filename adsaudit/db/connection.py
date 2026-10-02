@@ -15,13 +15,22 @@ Transaction policy:
 
 Migrations: files named `NNNN_snake_case.sql`, applied in numeric order. Each one runs with
 its `schema_migrations` row in a single `BEGIN IMMEDIATE` transaction, so a failing migration
-leaves no trace and concurrent first opens apply each migration exactly once.
+leaves no trace and concurrent first opens apply each migration exactly once. Because the
+runner owns the transaction, migration files must not contain transaction-control statements
+(BEGIN, COMMIT, END, ROLLBACK, SAVEPOINT, RELEASE); such files are rejected.
+
+Foreign keys stay ON while migrations run, and `PRAGMA foreign_keys` is a no-op inside a
+transaction, so a migration cannot switch it off. The SQLite "12-step" table rebuild (create
+new table, copy, drop old, rename) needs foreign keys off; the first migration that needs one
+will have to add an opt-out to the runner (e.g. a per-file marker that runs it with foreign
+keys disabled and a `PRAGMA foreign_key_check` before COMMIT).
 """
 
 from __future__ import annotations
 
 import re
 import sqlite3
+import time
 import warnings
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -30,9 +39,20 @@ from importlib import resources
 from importlib.resources.abc import Traversable
 from pathlib import Path
 
+from adsaudit.errors import UserError
+
 MIGRATIONS_PACKAGE = "adsaudit.db.migrations"
 BUSY_TIMEOUT_MS = 5000
 _MIGRATION_NAME = re.compile(r"^\d{4}_[a-z0-9_]+$")
+_BUSY_RETRY_SLEEP_S = 0.025
+_BUSY_CODES = {sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED}
+_TXN_CONTROL = {"BEGIN", "COMMIT", "END", "ROLLBACK", "SAVEPOINT", "RELEASE"}
+_LEADING_NOISE = re.compile(r"\A(?:\s+|--[^\n]*(?:\n|\Z)|/\*.*?\*/)*", re.S)
+_FIRST_WORD = re.compile(r"[A-Za-z]+")
+
+
+class DatabaseError(UserError):
+    """The workspace database file can't be opened (missing folder, not a database, locked)."""
 
 
 class MigrationError(Exception):
@@ -44,34 +64,104 @@ class MigrationError(Exception):
         super().__init__(f"migration {version} failed: {error}")
 
 
+def _is_busy(e: sqlite3.Error) -> bool:
+    return (getattr(e, "sqlite_errorcode", 0) & 0xFF) in _BUSY_CODES
+
+
+def _enable_wal(conn: sqlite3.Connection) -> str:
+    """Switch to WAL if needed. Returns the resulting journal mode.
+
+    Changing journal_mode returns SQLITE_BUSY immediately (the busy handler is not consulted),
+    so concurrent first opens retry here for up to BUSY_TIMEOUT_MS.
+    """
+    deadline = time.monotonic() + BUSY_TIMEOUT_MS / 1000
+    while True:
+        try:
+            mode = str(conn.execute("PRAGMA journal_mode").fetchone()[0]).lower()
+            if mode != "wal":
+                mode = str(conn.execute("PRAGMA journal_mode=WAL").fetchone()[0]).lower()
+            return mode
+        except sqlite3.OperationalError as e:
+            if not _is_busy(e) or time.monotonic() >= deadline:
+                raise
+            time.sleep(_BUSY_RETRY_SLEEP_S)
+
+
 def connect(db_path: Path | str) -> sqlite3.Connection:
-    conn = sqlite3.connect(db_path, autocommit=True)
-    conn.row_factory = sqlite3.Row
-    conn.execute(f"PRAGMA busy_timeout = {BUSY_TIMEOUT_MS}")
-    mode = conn.execute("PRAGMA journal_mode=WAL").fetchone()[0]
-    if str(mode).lower() != "wal":
+    conn = None
+    try:
+        conn = sqlite3.connect(db_path, autocommit=True)
+        conn.row_factory = sqlite3.Row
+        conn.execute(f"PRAGMA busy_timeout = {BUSY_TIMEOUT_MS}")
+        mode = _enable_wal(conn)
+        conn.execute("PRAGMA foreign_keys=ON")
+    except sqlite3.Error as e:
+        if conn is not None:
+            conn.close()
+        raise DatabaseError(
+            f"Can't open workspace database {db_path}: {e}. "
+            "Check that the folder exists and the file is an adsaudit database that no other "
+            "process is holding locked."
+        ) from e
+    if mode != "wal":
         warnings.warn(
             f"SQLite could not enable WAL mode for {db_path} (journal_mode={mode}). "
             "Workspaces must be on a local disk, not a network share or cloud-synced folder.",
             UserWarning,
             stacklevel=2,
         )
-    conn.execute("PRAGMA foreign_keys=ON")
     return conn
+
+
+def _rollback_quietly(conn: sqlite3.Connection, original: BaseException) -> None:
+    """Roll back if a transaction is still open, never masking the original error."""
+    if not conn.in_transaction:
+        return  # SQLite already rolled back (e.g. SQLITE_FULL) or the block ended it
+    try:
+        conn.execute("ROLLBACK")
+    except sqlite3.Error as rb:
+        original.add_note(f"rollback also failed: {rb}")
 
 
 @contextmanager
 def transaction(conn: sqlite3.Connection) -> Iterator[sqlite3.Connection]:
-    """Group writes: BEGIN IMMEDIATE ... COMMIT, ROLLBACK if the block raises. Does not nest."""
+    """Group writes: BEGIN IMMEDIATE ... COMMIT, ROLLBACK if anything fails. Does not nest.
+
+    The block must not commit or roll back itself; that raises RuntimeError.
+    """
     if conn.in_transaction:
         raise RuntimeError("transaction() does not nest: a transaction is already open")
     conn.execute("BEGIN IMMEDIATE")
     try:
         yield conn
-    except BaseException:
-        conn.execute("ROLLBACK")
+        if not conn.in_transaction:
+            raise RuntimeError("transaction ended inside the block")
+        conn.execute("COMMIT")
+    except BaseException as e:
+        _rollback_quietly(conn, e)
         raise
-    conn.execute("COMMIT")
+
+
+def _statements(sql: str) -> Iterator[str]:
+    """Split a script into complete statements (trigger bodies and quoted ';' stay intact)."""
+    buf = ""
+    for piece in sql.split(";"):
+        buf += piece + ";"
+        if sqlite3.complete_statement(buf):
+            yield buf
+            buf = ""
+    if buf.strip(" \t\r\n;"):
+        yield buf
+
+
+def _transaction_control(sql: str) -> str | None:
+    """The first transaction-control keyword used as a statement, if any."""
+    for stmt in _statements(sql):
+        body = _LEADING_NOISE.sub("", stmt)
+        word = _FIRST_WORD.match(body)
+        if word and word.group(0).upper() in _TXN_CONTROL:
+            return word.group(0).upper()
+    return None
 
 
 def _migration_files(directory: Traversable | Path | None = None) -> list[tuple[str, str]]:
@@ -89,7 +179,12 @@ def _migration_files(directory: Traversable | Path | None = None) -> list[tuple[
         if number in found:
             raise MigrationError(version, f"duplicate migration number {version[:4]} (also {found[number]})")
         found[number] = version
-        out.append((number, version, f.read_text()))
+        sql = f.read_text()
+        if keyword := _transaction_control(sql):
+            raise MigrationError(
+                version, f"{f.name} contains a {keyword} statement; the migration runner owns the transaction"
+            )
+        out.append((number, version, sql))
     return [(version, sql) for _, version, sql in sorted(out)]
 
 
@@ -97,27 +192,31 @@ def migrate(conn: sqlite3.Connection) -> list[str]:
     """Apply any migrations not yet recorded. Returns the versions applied by this call."""
     if conn.in_transaction:
         raise RuntimeError("migrate() must not run inside an open transaction")
-    conn.execute(
-        "CREATE TABLE IF NOT EXISTS schema_migrations (version TEXT PRIMARY KEY, applied_at TEXT NOT NULL)"
-    )
+    try:
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS schema_migrations (version TEXT PRIMARY KEY, applied_at TEXT NOT NULL)"
+        )
+    except sqlite3.Error as e:
+        raise MigrationError("schema_migrations", e) from e
     newly_applied = []
     for version, sql in _migration_files():
-        conn.execute("BEGIN IMMEDIATE")
         try:
+            conn.execute("BEGIN IMMEDIATE")
             # Re-check under the write lock: another process may have applied it meanwhile.
             done = conn.execute("SELECT 1 FROM schema_migrations WHERE version = ?", (version,)).fetchone()
             if done:
                 conn.execute("COMMIT")
                 continue
             conn.executescript(sql)
+            if not conn.in_transaction:
+                raise MigrationError(version, "the script ended the migration transaction")
             conn.execute(
                 "INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)",
                 (version, datetime.now(UTC).isoformat(timespec="seconds")),
             )
             conn.execute("COMMIT")
         except BaseException as e:
-            if conn.in_transaction:
-                conn.execute("ROLLBACK")
+            _rollback_quietly(conn, e)
             if isinstance(e, sqlite3.Error):
                 raise MigrationError(version, e) from e
             raise

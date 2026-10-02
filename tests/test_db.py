@@ -1,11 +1,18 @@
 import sqlite3
+import subprocess
+import sys
+import textwrap
 import threading
+import time
 import warnings
+from pathlib import Path
 
 import pytest
 
+from adsaudit.errors import UserError
 from adsaudit.db import connection
 from adsaudit.db.connection import (
+    DatabaseError,
     MigrationError,
     connect,
     current_version,
@@ -195,3 +202,172 @@ def test_database_closes_on_error(tmp_path):
             raise RuntimeError("boom")
     with pytest.raises(sqlite3.ProgrammingError):
         conn.execute("SELECT 1")
+
+
+# --- round 2: race-free first open, safe transaction failure paths -----------------------------
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+
+_CHILD = textwrap.dedent(
+    """
+    import sys, time
+    from pathlib import Path
+    from adsaudit.db.connection import database
+    db, ready, go = Path(sys.argv[1]), Path(sys.argv[2]), Path(sys.argv[3])
+    ready.touch()
+    deadline = time.monotonic() + 20
+    while not go.exists():
+        if time.monotonic() > deadline:
+            sys.exit("never got the go signal")
+        time.sleep(0.001)
+    with database(db) as conn:
+        n = conn.execute("SELECT COUNT(*) FROM schema_migrations").fetchone()[0]
+        assert n == 1, n
+    """
+)
+
+
+def test_concurrent_first_open_processes(tmp_path):
+    procs_per_round, rounds = 6, 4
+    for rnd in range(rounds):
+        db = tmp_path / f"round{rnd}.db"
+        go = tmp_path / f"go{rnd}"
+        readies = [tmp_path / f"ready{rnd}-{i}" for i in range(procs_per_round)]
+        procs = [
+            subprocess.Popen(
+                [sys.executable, "-c", _CHILD, str(db), str(r), str(go)],
+                cwd=REPO_ROOT,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+            )
+            for r in readies
+        ]
+        deadline = time.monotonic() + 30
+        while not all(r.exists() for r in readies):
+            assert time.monotonic() < deadline, "children never became ready"
+            time.sleep(0.005)
+        go.touch()
+        results = [(p.wait(timeout=30), p.stderr.read()) for p in procs]
+        assert [code for code, _ in results] == [0] * procs_per_round, [err for _, err in results if err]
+        assert _ledger(connect(db)) == ["0001_init"]
+
+
+def test_connect_retries_busy_wal_switch(tmp_path, monkeypatch):
+    # PRAGMA journal_mode=WAL returns SQLITE_BUSY at once (it ignores busy_timeout); connect must retry.
+    db = tmp_path / "audit.db"
+    sqlite3.connect(db).close()
+    holder = sqlite3.connect(db, autocommit=True, check_same_thread=False)
+    holder.execute("BEGIN EXCLUSIVE")
+    timer = threading.Timer(0.2, lambda: holder.execute("COMMIT"))
+    timer.start()
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            conn = connect(db)
+        assert conn.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
+    finally:
+        timer.join()
+        holder.close()
+
+
+def test_connect_missing_folder_is_user_error(tmp_path):
+    with pytest.raises(DatabaseError, match="no-such-dir"):
+        connect(tmp_path / "no-such-dir" / "audit.db")
+    assert issubclass(DatabaseError, UserError)
+
+
+def test_connect_not_a_database_is_user_error(tmp_path):
+    db = tmp_path / "audit.db"
+    db.write_bytes(b"this is not sqlite " * 200)
+    with pytest.raises(DatabaseError, match="audit.db"):
+        connect(db)
+
+
+def _seed_run(conn, run_id="r1"):
+    conn.execute(
+        "INSERT INTO runs VALUES (?,'w','competitor','running','2026-10-02T00:00:00+00:00',NULL,'0.1.0','{}')",
+        (run_id,),
+    )
+
+
+def test_deferred_fk_violation_at_commit_leaves_connection_usable(tmp_path):
+    db = tmp_path / "audit.db"
+    conn = open_db(db)
+    with pytest.raises(sqlite3.IntegrityError, match="FOREIGN KEY"):
+        with transaction(conn):
+            conn.execute("PRAGMA defer_foreign_keys = ON")
+            conn.execute(
+                "INSERT INTO failures (run_id, stage, error, outcome, at) "
+                "VALUES ('missing', 's', 'e', 'skipped', '2026-10-02')"
+            )
+    assert not conn.in_transaction
+    with transaction(conn):
+        _seed_run(conn, "r1")
+    _seed_run(conn, "r2")
+    assert connect(db).execute("SELECT COUNT(*) FROM runs").fetchone()[0] == 2
+    assert connect(db).execute("SELECT COUNT(*) FROM failures").fetchone()[0] == 0
+
+
+def test_disk_full_surfaces_original_error(tmp_path):
+    conn = open_db(tmp_path / "audit.db")
+    pages = conn.execute("PRAGMA page_count").fetchone()[0]
+    conn.execute(f"PRAGMA max_page_count = {pages}")
+    with pytest.raises(sqlite3.OperationalError, match="full"):
+        with transaction(conn):
+            for i in range(50):
+                _seed_run(conn, f"r{i}-" + "x" * 4000)
+    assert not conn.in_transaction
+
+
+def test_block_that_ends_the_transaction_is_an_error(tmp_path):
+    conn = open_db(tmp_path / "audit.db")
+    with pytest.raises(RuntimeError, match="transaction ended inside the block"):
+        with transaction(conn):
+            conn.execute("COMMIT")
+    assert not conn.in_transaction
+
+
+def test_ledger_creation_failure_is_migration_error(tmp_path):
+    db = tmp_path / "audit.db"
+    conn = connect(db)
+    conn.execute("PRAGMA query_only = ON")
+    with pytest.raises(MigrationError):
+        migrate(conn)
+    assert not conn.in_transaction
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "BEGIN;\nCREATE TABLE a (x);\nCOMMIT;",
+        "CREATE TABLE a (x);\n-- note\n  commit ;",
+        "SAVEPOINT sp; CREATE TABLE a (x); RELEASE sp;",
+        "CREATE TABLE a (x); /* c */ END TRANSACTION;",
+        "CREATE TABLE a (x); ROLLBACK;",
+    ],
+)
+def test_migration_with_transaction_control_is_rejected(tmp_path, sql):
+    (tmp_path / "0001_x.sql").write_text(sql)
+    with pytest.raises(MigrationError, match="0001_x"):
+        connection._migration_files(tmp_path)
+
+
+def test_trigger_bodies_and_strings_are_not_transaction_control(tmp_path):
+    (tmp_path / "0001_x.sql").write_text(
+        "CREATE TABLE a (x TEXT DEFAULT 'BEGIN; COMMIT;');\n"
+        "CREATE TRIGGER t AFTER INSERT ON a BEGIN\n  UPDATE a SET x = 'end';\nEND;\n"
+    )
+    assert [v for v, _ in connection._migration_files(tmp_path)] == ["0001_x"]
+
+
+def test_script_that_ends_transaction_is_migration_error(tmp_path, monkeypatch):
+    sneaky = ("0002_sneaky", "CREATE TABLE sneaky (x);\nCOMMIT;\n")
+    monkeypatch.setattr(connection, "_migration_files", lambda: [GOOD_0001, sneaky])
+    db = tmp_path / "audit.db"
+    with pytest.raises(MigrationError) as err:
+        open_db(db)
+    assert err.value.version == "0002_sneaky"
+    conn = connect(db)
+    assert _ledger(conn) == ["0001_init"]
+    assert not conn.in_transaction

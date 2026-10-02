@@ -1,6 +1,7 @@
 import json
 import sqlite3
 import subprocess
+import sys
 
 import pytest
 
@@ -93,3 +94,10 @@ def test_code_version_uses_describe_with_dirty_flag(monkeypatch, fresh_code_vers
 def test_finish_unknown_run_raises(conn):
     with pytest.raises(ValueError, match="no-such-run"):
         finish_run(conn, "no-such-run", "succeeded")
+
+
+def test_code_version_computed_at_import():
+    # Fresh interpreter: importing the module must already have filled the cache.
+    probe = "from adsaudit.ops import manifest; print(manifest.code_version.cache_info().currsize)"
+    out = subprocess.run([sys.executable, "-c", probe], capture_output=True, text=True, check=True)
+    assert out.stdout.strip() == "1"

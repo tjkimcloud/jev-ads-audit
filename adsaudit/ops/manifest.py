@@ -47,6 +47,10 @@ def code_version() -> str:
         return __version__
 
 
+# Resolve once at import, so the git subprocess never runs mid-run or inside a transaction.
+code_version()
+
+
 def start_run(conn: sqlite3.Connection, workspace: str, kind: str, manifest: dict) -> str:
     run_id = new_run_id()
     conn.execute(
