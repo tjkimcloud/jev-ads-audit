@@ -7,11 +7,14 @@ pilot, replaced with measured ratios.
 from __future__ import annotations
 
 import math
+from collections.abc import Mapping
 from dataclasses import dataclass, field
+from types import MappingProxyType
 from typing import Literal
 
 from adsaudit.config.schema import Channel, ChannelSampling, Workspace
 from adsaudit.ops.prices import PRICES
+
 
 @dataclass(frozen=True)
 class Assumptions:
@@ -27,6 +30,8 @@ ASSUMPTIONS = Assumptions()
 
 # Estimates are padded before they gate anything: prices and volumes are unmeasured until the pilot.
 HEADROOM = 1.25
+
+VOLUME_NOTE = "volume ratios are pre-pilot estimates"
 
 COLLECT_PRICE = {
     Channel.LINKEDIN: "apify_linkedin_ad",
@@ -53,22 +58,29 @@ class LineItem:
 class Estimate:
     mode: Mode
     items: tuple[LineItem, ...]
-    ads_by_channel: dict[str, int]
+    ads_by_channel: Mapping[str, int]
     total_usd: float        # raw, from rounded-up units
     gated_total_usd: float  # total_usd x HEADROOM; what confirmation is checked against
-    over_budget: dict[str, tuple[float, float]] = field(default_factory=dict)  # provider -> (padded spend, cap)
+    # provider -> (padded spend, cap)
+    over_budget: Mapping[str, tuple[float, float]] = field(default_factory=lambda: MappingProxyType({}))
     needs_confirmation: bool = False
     uncapped: tuple[str, ...] = ()  # providers with cost but no per_run_usd entry
     unknown_budget_keys: tuple[str, ...] = ()  # per_run_usd keys matching no known provider
+    assumptions_used: tuple[str, ...] = ()  # volume assumptions applied, shown next to the estimate
 
 
-def _ads_per_brand(channel: Channel, sampling: ChannelSampling, mode: Mode) -> int:
+def _check_all_sampling(channel: Channel, sampling: ChannelSampling) -> None:
+    # Checked for both modes so a pilot run can't hide a "full" value that would fail later.
+    if channel != Channel.META and "all" in (sampling.pilot_per_brand, sampling.full_per_brand):
+        raise ValueError(f"set an explicit count for {channel.value} until the pilot measures volume")
+
+
+def _ads_per_brand(sampling: ChannelSampling, mode: Mode) -> tuple[int, bool]:
+    """Ads per brand, and whether the "all" assumption was applied."""
     value = sampling.pilot_per_brand if mode == "pilot" else sampling.full_per_brand
-    if value != "all":
-        return value
-    if channel == Channel.META:
-        return ASSUMPTIONS.meta_all_active_ads_assumed
-    raise ValueError(f"set an explicit count for {channel.value} until the pilot measures volume")
+    if value == "all":
+        return ASSUMPTIONS.meta_all_active_ads_assumed, True
+    return value, False
 
 
 def _ceil(x: float) -> int:
@@ -85,8 +97,15 @@ def estimate(ws: Workspace, mode: Mode = "full") -> Estimate:
 
     brands = len(ws.brands)
     ads_by_channel: dict[str, int] = {}
+    notes: list[str] = []
     for channel in ws.channels:
-        per_brand = _ads_per_brand(channel, ws.sampling_for(channel), mode)
+        sampling = ws.sampling_for(channel)
+        _check_all_sampling(channel, sampling)
+        per_brand, assumed = _ads_per_brand(sampling, mode)
+        if assumed:
+            notes.append(
+                f"{channel.value}: {per_brand} active ads/brand assumed (sampling 'all')"
+            )
         ads_by_channel[channel.value] = per_brand * brands
         if channel == Channel.GOOGLE:
             add("serpapi_call", brands * math.ceil(per_brand / ASSUMPTIONS.google_ads_per_call))
@@ -122,11 +141,12 @@ def estimate(ws: Workspace, mode: Mode = "full") -> Estimate:
     return Estimate(
         mode=mode,
         items=tuple(line_items),
-        ads_by_channel=ads_by_channel,
+        ads_by_channel=MappingProxyType(ads_by_channel),
         total_usd=total,
         gated_total_usd=gated_total,
-        over_budget=over,
+        over_budget=MappingProxyType(over),
         needs_confirmation=gated_total > ws.budgets.confirm_above_usd,
         uncapped=tuple(sorted(p for p in by_provider if p not in caps)),
         unknown_budget_keys=tuple(sorted(k for k in caps if k not in known)),
+        assumptions_used=(*notes, VOLUME_NOTE),
     )

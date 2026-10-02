@@ -120,3 +120,26 @@ def test_all_sampling_outside_meta_requires_explicit_count():
 def test_bad_mode_raises():
     with pytest.raises(ValueError):
         estimate(_ws(), "dry")  # type: ignore[arg-type]
+
+
+def test_assumptions_used_names_meta_all_assumption_and_pre_pilot_note():
+    ws = _ws(channels=["meta"], sampling={"meta": {"pilot_per_brand": "all", "full_per_brand": "all"}})
+    used = estimate(ws, "full").assumptions_used
+    assert "meta: 30 active ads/brand assumed (sampling 'all')" in used
+    assert "volume ratios are pre-pilot estimates" in used
+    assert estimate(_ws(), "full").assumptions_used == ("volume ratios are pre-pilot estimates",)
+
+
+def test_all_outside_meta_rejected_for_both_modes_regardless_of_mode():
+    ws = _ws(sampling={"linkedin": {"pilot_per_brand": 5, "full_per_brand": "all"}})
+    for mode in ("pilot", "full"):
+        with pytest.raises(ValueError, match="set an explicit count for linkedin"):
+            estimate(ws, mode)
+
+
+def test_result_mappings_are_read_only():
+    result = estimate(_ws(budgets={"per_run_usd": {"anthropic": 0.1}}), "full")
+    with pytest.raises(TypeError):
+        result.ads_by_channel["linkedin"] = 1  # type: ignore[index]
+    with pytest.raises(TypeError):
+        result.over_budget["x"] = (1.0, 2.0)  # type: ignore[index]
