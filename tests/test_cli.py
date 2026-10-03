@@ -270,6 +270,19 @@ def test_safe_escapes_c0_c1_and_del():
     assert cli._safe("line\nbreak") == "line\\x0abreak"
 
 
+def test_safe_escapes_format_characters_and_line_separators():
+    # Bidi overrides and isolates, zero-width characters, BOM, soft hyphen, a tag character (Cf).
+    text = "a‮b⁦c​d‍e﻿f­g\U000e0041h"
+    assert cli._safe(text) == "a\\u202eb\\u2066c\\u200bd\\u200de\\ufefff\\xadg\\U000e0041h"
+    # U+2028/U+2029 (line/paragraph separator) are Zl/Zp, not Cf, but still break lines.
+    assert cli._safe("x y z") == "x\\u2028y\\u2029z"
+
+
+def test_safe_keeps_ordinary_unicode():
+    text = "Acme Data éè 中文 العربية \U0001f680 tab-free"
+    assert cli._safe(text) == text
+
+
 def test_console_width_is_120_when_not_a_tty():
     assert cli._console().width == 120
 
