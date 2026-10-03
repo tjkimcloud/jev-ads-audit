@@ -10,6 +10,7 @@ from adsaudit.judge import client
 
 NOUL_Q = {"q": {"type": "noul", "instructions": "Does the text mention the sky?"}}
 POST = "adsaudit.judge.client.requests.post"
+SECRET = "test-fake-key-not-real-0123"  # fake; shaped so the leak checks can spot fragments
 
 
 @pytest.fixture(autouse=True)
@@ -40,6 +41,12 @@ def _resp(status, body, headers=None):
 def _sent(post):
     """The JSON body of the last request, as the server would decode it."""
     return json.loads(post.call_args.kwargs["data"])
+
+
+def _raising_json(exc):
+    r = _resp(200, None)
+    r.json.side_effect = exc
+    return r
 
 
 def _not_json():
@@ -100,7 +107,7 @@ def test_auth_failure_is_fatal_and_not_retried(status):
     sleeps = []
     with patch(POST, return_value=_resp(status, {"detail": {"message": "bad key"}})) as post:
         with pytest.raises(client.JevAuthError, match="bad key"):
-            client.call_jev("x", NOUL_Q, provider="typesafe", api_key="k", sleep=sleeps.append)
+            client.call_jev("x", NOUL_Q, provider="typesafe", api_key=SECRET, sleep=sleeps.append)
     assert post.call_count == 1
     assert sleeps == []
 
@@ -192,6 +199,7 @@ MALFORMED_200 = [
     pytest.param(lambda: _resp(200, _with(usage={"input_tokens": 1.5})), id="float-tokens"),
     pytest.param(lambda: _resp(200, _with(usage={"input_tokens": True})), id="bool-tokens"),
     pytest.param(lambda: _resp(200, _with(usage={"input_tokens": -1})), id="negative-tokens"),
+    pytest.param(lambda: _raising_json(RecursionError("maximum recursion depth exceeded")), id="too-deep"),
 ]
 
 
@@ -561,13 +569,11 @@ def test_question_ids_must_be_non_empty_strings(questions, tmp_path):
 
 # --- Regression tests: API key hygiene ----------------------------------------
 
-SECRET = "test-fake-key-not-real-0123"
-
-
 def _assert_key_not_leaked(err):
     for text in (str(err), repr(err), str(err.__cause__ or ""), repr(err.__cause__ or "")):
         assert SECRET not in text
-        assert "not-real" not in text
+        for fragment in ("test-fake", "not-real", "real-0123"):
+            assert fragment not in text
 
 
 @pytest.mark.parametrize(
@@ -670,3 +676,151 @@ def test_not_retried_statuses_are_fatal(status):
         with pytest.raises(client.JevFatalError):
             client.call_jev("x", NOUL_Q, provider="typesafe", api_key="k", sleep=lambda s: None)
     assert post.call_count == 1
+
+
+# --- Regression tests: the key is redacted from server and network errors ----
+
+
+def _echo(message):
+    """An error body in both providers' shapes that quotes the given text."""
+    return {"detail": {"message": message}, "error": {"message": message}}
+
+
+@pytest.mark.parametrize(
+    "status, expected",
+    [(401, client.JevAuthError), (403, client.JevAuthError), (400, client.JevFatalError), (422, client.JevValidationError)],
+)
+def test_fatal_status_bodies_never_echo_the_key(status, expected):
+    with patch(POST, return_value=_resp(status, _echo(f"key {SECRET} rejected"))):
+        with pytest.raises(expected) as info:
+            client.call_jev("x", NOUL_Q, provider="typesafe", api_key=SECRET, sleep=lambda s: None)
+    _assert_key_not_leaked(info.value)
+    assert "[redacted]" in str(info.value)
+
+
+def test_transient_status_bodies_never_echo_the_key():
+    with patch(POST, return_value=_resp(500, _echo(f"upstream saw {SECRET}"))):
+        with pytest.raises(client.JevTransientError) as info:
+            client.call_jev("x", NOUL_Q, provider="typesafe", api_key=SECRET, max_retries=2, sleep=lambda s: None)
+    _assert_key_not_leaked(info.value)
+
+
+def test_network_errors_never_echo_the_key():
+    exc = requests.exceptions.ConnectionError(f"proxy said Authorization: Bearer {SECRET}")
+    with patch(POST, side_effect=exc):
+        with pytest.raises(client.JevTransientError) as info:
+            client.call_jev("x", NOUL_Q, provider="typesafe", api_key=SECRET, max_retries=2, sleep=lambda s: None)
+    _assert_key_not_leaked(info.value)
+
+
+def test_key_is_redacted_before_truncation():
+    body = _resp(400, None)
+    body.json.side_effect = ValueError("not json")
+    body.text = "x" * 490 + SECRET + "y" * 100
+    with patch(POST, return_value=body):
+        with pytest.raises(client.JevFatalError) as info:
+            client.call_jev("x", NOUL_Q, provider="typesafe", api_key=SECRET)
+    _assert_key_not_leaked(info.value)
+
+
+def test_json_escaped_key_is_redacted():
+    key = 'test-fake-key-"not-real"-\\0123'
+    body = _resp(400, None)
+    body.json.side_effect = ValueError("not json")
+    body.text = json.dumps({"echo": key})
+    with patch(POST, return_value=body):
+        with pytest.raises(client.JevFatalError) as info:
+            client.call_jev("x", NOUL_Q, provider="typesafe", api_key=key)
+    assert "not-real" not in str(info.value)
+
+
+def test_model_and_answer_echoes_are_redacted():
+    with patch(POST, return_value=_resp(200, _ok(f"jev-{SECRET}"))):
+        with pytest.raises(client.JevModelMismatch) as info:
+            client.call_jev("x", NOUL_Q, provider="typesafe", api_key=SECRET)
+    _assert_key_not_leaked(info.value)
+    with patch(POST, return_value=_resp(200, _with(answers={"q": {"type": "choice", "echo": SECRET}}))):
+        with pytest.raises(client.JevResponseMismatch) as info:
+            client.call_jev("x", NOUL_Q, provider="typesafe", api_key=SECRET)
+    _assert_key_not_leaked(info.value)
+
+
+# --- Regression tests: the key stays out of frame locals ----------------------
+
+
+def _client_frame_locals(err):
+    tb = err.__traceback__
+    found = []
+    while tb is not None:
+        frame = tb.tb_frame
+        if frame.f_code.co_filename == client.__file__:
+            found.append((frame.f_code.co_name, dict(frame.f_locals)))
+        tb = tb.tb_next
+    return found
+
+
+def _assert_no_key_in_locals(err):
+    frames = _client_frame_locals(err)
+    assert frames, "expected at least one client frame in the traceback"
+    for name, local_vars in frames:
+        for var, value in local_vars.items():
+            assert value != SECRET, f"{name}.{var} holds the key"
+            assert "not-real" not in repr(value), f"{name}.{var} exposes the key in its repr"
+
+
+def test_key_not_in_call_jev_frame_locals():
+    with patch(POST, side_effect=requests.exceptions.Timeout("slow")):
+        with pytest.raises(client.JevTransientError) as info:
+            client.call_jev("x", NOUL_Q, provider="typesafe", api_key=SECRET, max_retries=2, sleep=lambda s: None)
+    _assert_no_key_in_locals(info.value)
+
+
+def test_key_not_in_frame_locals_from_env(monkeypatch):
+    monkeypatch.setenv("TYPESAFE_API_KEY", SECRET)
+    with patch(POST, return_value=_resp(401, _echo("no"))):
+        with pytest.raises(client.JevAuthError) as info:
+            client.call_jev("x", NOUL_Q, provider="typesafe")
+    _assert_no_key_in_locals(info.value)
+
+
+def test_key_not_in_cached_call_frame_locals(tmp_path):
+    with patch(POST, side_effect=requests.exceptions.Timeout("slow")):
+        with pytest.raises(client.JevTransientError) as info:
+            client.cached_call(
+                DiskCache(tmp_path, "jev"), "x", NOUL_Q, provider="typesafe", api_key=SECRET,
+                max_retries=2, sleep=lambda s: None,
+            )
+    names = [name for name, _ in _client_frame_locals(info.value)]
+    assert "cached_call" in names and "call_jev" in names
+    _assert_no_key_in_locals(info.value)
+
+
+def test_secret_wrapper_hides_its_value():
+    secret = client._Secret(SECRET)
+    assert SECRET not in repr(secret) and SECRET not in str(secret) and SECRET not in f"{secret}"
+    assert secret.reveal() == SECRET
+
+
+# --- Regression tests: timeout and question-id messages --------------------------
+
+
+@pytest.mark.parametrize("timeout", [0, -1, float("nan"), float("inf"), True, "30", None, (5, 30)])
+def test_bad_timeout_is_rejected(timeout):
+    with patch(POST) as post:
+        with pytest.raises(ValueError, match="timeout"):
+            client.call_jev("x", NOUL_Q, provider="typesafe", api_key="k", timeout=timeout)
+    post.assert_not_called()
+
+
+@pytest.mark.parametrize("timeout", [0.5, 30])
+def test_good_timeout_is_passed_through(timeout):
+    with patch(POST, return_value=_resp(200, _ok())) as post:
+        client.call_jev("x", NOUL_Q, provider="typesafe", api_key="k", timeout=timeout)
+    assert post.call_args.kwargs["timeout"] == timeout
+
+
+def test_bad_question_id_message_names_the_type_not_the_value():
+    with pytest.raises(client.JevValidationError) as info:
+        client.validate_questions({("sensitive-value",): Q})
+    assert "tuple" in str(info.value)
+    assert "sensitive-value" not in str(info.value)

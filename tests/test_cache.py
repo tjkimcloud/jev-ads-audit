@@ -94,3 +94,15 @@ def test_deep_nesting_is_a_value_error(monkeypatch):
     monkeypatch.setattr(json, "dumps", too_deep)
     with pytest.raises(ValueError, match="plain JSON"):
         cache_key("jev", [[["deep"]]])
+
+
+def test_too_deep_entry_reads_as_miss(tmp_path, monkeypatch):
+    cache = DiskCache(tmp_path, "jev")
+    key = cache_key("x")
+    cache.put(key, [1])
+
+    def too_deep(*args, **kwargs):
+        raise RecursionError("maximum recursion depth exceeded")
+
+    monkeypatch.setattr(json, "loads", too_deep)
+    assert cache.get(key) is None

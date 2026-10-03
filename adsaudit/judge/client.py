@@ -13,8 +13,10 @@ Adapted from jev-site-auditor's jev_client.py. What changed for this project:
     jittered exponential backoff, or the server's numeric Retry-After on 429/529 (capped at 60s).
     Network errors and malformed 200s are retried the same way. Every other status, including
     401/403, 408 and 501, is not retried.
-  - The API key must be printable ASCII with no whitespace, checked before any request; key
-    errors never echo the key.
+  - The API key must be printable ASCII with no whitespace, checked before any request. It is
+    held in a _Secret wrapper (repr "***") and only revealed inside the helper that builds the
+    request header, so it never sits in call_jev's frame locals or shows in a traceback. Every
+    error message is redacted of the key (raw and JSON-escaped forms) before it is truncated.
   - cached_call puts the call behind a content-addressed disk cache (see adsaudit.cache).
   - Error messages quoting a response body are truncated to 500 characters.
 
@@ -119,6 +121,59 @@ class JevResult:
     provider: str
 
 
+class _Secret:
+    """Holds the API key. repr/str are "***"; reveal() is called only by _post."""
+
+    __slots__ = ("_value",)
+
+    def __init__(self, value: str):
+        self._value = value
+
+    @classmethod
+    def resolve(cls, api_key: Any, env_var: str) -> _Secret:
+        """The explicit key (str or _Secret) if non-empty, else the env var's, else an empty secret."""
+        if isinstance(api_key, cls):
+            api_key = api_key._value
+        return cls(api_key or os.environ.get(env_var) or "")
+
+    def __repr__(self) -> str:
+        return "***"
+
+    __str__ = __repr__
+
+    def __bool__(self) -> bool:
+        return bool(self._value)
+
+    def reveal(self) -> str:
+        return self._value
+
+    def is_header_safe(self) -> bool:
+        """Printable ASCII with no whitespace (0x21-0x7E), so it can't break or leak via a header."""
+        value = self._value
+        return isinstance(value, str) and value.isascii() and all(0x21 <= ord(c) <= 0x7E for c in value)
+
+    def redact(self, text: str) -> str:
+        """text with the key removed, in raw, JSON-escaped and repr-escaped forms (longest first).
+
+        Redacts every occurrence, so a very short key also blanks matching text; real keys are long.
+        """
+        value = self._value
+        if not isinstance(value, str) or not value:
+            return text
+        # A sent key is printable ASCII, so JSON only escapes \ and " (and some servers escape /).
+        json_form = value.replace("\\", "\\\\").replace('"', '\\"')
+        forms = {value, json_form, json_form.replace("/", "\\/"), repr(value)[1:-1]}
+        for form in sorted(forms, key=len, reverse=True):
+            text = text.replace(form, "[redacted]")
+        return text
+
+
+def _post(endpoint: str, secret: _Secret, data: bytes, timeout: float) -> Any:
+    """The only place the key is revealed: build the header and send."""
+    headers = {"Authorization": f"Bearer {secret.reveal()}", "Content-Type": "application/json"}
+    return requests.post(endpoint, headers=headers, data=data, timeout=timeout)
+
+
 def _truncate(text: Any, limit: int = MAX_ERROR_CHARS) -> str:
     text = str(text)
     return text if len(text) <= limit else f"{text[:limit]}... [{len(text) - limit} more chars]"
@@ -144,7 +199,8 @@ def validate_questions(questions: dict) -> None:
         raise JevValidationError(f"questions must be a dict of id -> question, got {type(questions).__name__}")
     for qid, q in questions.items():
         if not isinstance(qid, str) or not qid:
-            raise JevValidationError(f"question ids must be non-empty strings, got {_truncate(repr(qid))}")
+            got = "an empty str" if qid == "" else type(qid).__name__
+            raise JevValidationError(f"question ids must be non-empty strings, got {got}")
         if not isinstance(q, dict):
             raise JevValidationError(f"{qid}: question must be a dict, got {type(q).__name__}")
         qtype = q.get("type")
@@ -171,11 +227,11 @@ def _is_token_count(value: Any) -> bool:
 
 
 def _parse_ok_body(resp: Any) -> tuple[dict, int]:
-    """Returns (body, input_tokens) or raises _MalformedResponse."""
+    """Returns (body, input_tokens) or raises _MalformedResponse (messages untruncated; redact first)."""
     try:
         data = resp.json()
-    except ValueError as exc:  # json and requests JSON decode errors are both ValueErrors
-        raise _MalformedResponse(f"body is not JSON ({_truncate(exc)})") from exc
+    except (ValueError, RecursionError) as exc:  # json and requests decode errors are ValueErrors
+        raise _MalformedResponse(f"body is not usable JSON ({exc})") from exc
     if not isinstance(data, dict):
         raise _MalformedResponse(f"body is a {type(data).__name__}, not an object")
     usage = data.get("usage") or {}
@@ -183,7 +239,7 @@ def _parse_ok_body(resp: Any) -> tuple[dict, int]:
         raise _MalformedResponse(f"usage is a {type(usage).__name__}, not an object")
     tokens = usage.get("input_tokens", 0)
     if not _is_token_count(tokens):
-        raise _MalformedResponse(f"usage.input_tokens is {_truncate(repr(tokens))}, not a non-negative integer")
+        raise _MalformedResponse(f"usage.input_tokens is {tokens!r}, not a non-negative integer")
     return data, tokens
 
 
@@ -191,12 +247,11 @@ def _model_accepted(provider: str, model: Any) -> bool:
     return isinstance(model, str) and model in PROVIDERS[provider]["accepted_models"]
 
 
-def _check_model(provider: str, model: Any) -> None:
-    if not _model_accepted(provider, model):
-        raise JevModelMismatch(
-            f"Expected model in {sorted(PROVIDERS[provider]['accepted_models'])} from {provider}, "
-            f"got {_truncate(repr(model))}. Halting so labels from different model versions never mix."
-        )
+def _model_mismatch_message(provider: str, model: Any) -> str:
+    return (
+        f"Expected model in {sorted(PROVIDERS[provider]['accepted_models'])} from {provider}, "
+        f"got {model!r}. Halting so labels from different model versions never mix."
+    )
 
 
 def answers_match(answers: Any, questions: dict) -> bool:
@@ -221,7 +276,7 @@ def _retry_after_seconds(resp: Any) -> float | None:
 
 
 def _error_message(resp: Any) -> str:
-    """The API's error message, truncated. OpenRouter nests it under "error", TypeSafe under "detail"."""
+    """The API's error message, untruncated (redact before truncating). OpenRouter nests it under "error", TypeSafe under "detail"."""
     message = None
     try:
         body = resp.json()
@@ -229,7 +284,7 @@ def _error_message(resp: Any) -> str:
         message = detail.get("message") if isinstance(detail, dict) else detail
     except Exception:
         pass
-    return _truncate(message if message else resp.text)
+    return str(message if message else resp.text)
 
 
 def _serialize_body(model: str, state: Any, questions: dict) -> bytes:
@@ -242,9 +297,19 @@ def _serialize_body(model: str, state: Any, questions: dict) -> bytes:
     return text.encode("utf-8")
 
 
-def _key_is_clean(key: str) -> bool:
-    """Printable ASCII with no whitespace (0x21-0x7E), so it can't break or leak via a header."""
-    return isinstance(key, str) and key.isascii() and all(0x21 <= ord(c) <= 0x7E for c in key)
+def _clean(secret: _Secret, text: Any) -> str:
+    """Redact the key, then truncate, so truncation can never leave a fragment of it."""
+    return _truncate(secret.redact(str(text)))
+
+
+def _check_timeout(timeout: Any) -> None:
+    if (
+        isinstance(timeout, bool)
+        or not isinstance(timeout, (int, float))
+        or not math.isfinite(timeout)
+        or timeout <= 0
+    ):
+        raise ValueError(f"timeout must be a positive finite number of seconds, got {timeout!r}")
 
 
 def call_jev(
@@ -252,7 +317,7 @@ def call_jev(
     questions: dict,
     *,
     provider: str | None = None,
-    api_key: str | None = None,
+    api_key: str | _Secret | None = None,
     max_retries: int = 4,
     timeout: float = 30,
     sleep: Callable[[float], None] = time.sleep,
@@ -260,20 +325,22 @@ def call_jev(
     """One Jev call with retries. Raises per the exception contract in the module docstring.
 
     max_retries is the total number of attempts (>= 1), not the number of retries after the first.
+    timeout is seconds per request, a positive finite number.
     """
     if isinstance(max_retries, bool) or not isinstance(max_retries, int) or max_retries < 1:
         raise ValueError(f"max_retries must be an int of at least 1, got {max_retries!r}")
+    _check_timeout(timeout)
     validate_questions(questions)
     name = resolve_provider(provider)
     cfg = PROVIDERS[name]
-    key = api_key or os.environ.get(cfg["env_var"])
-    if not key:
+    secret = _Secret.resolve(api_key, cfg["env_var"])
+    api_key = None  # from here on only the _Secret holds the key, so frame locals never show it
+    if not secret:
         raise JevAuthError("No Jev API key found. Set TYPESAFE_API_KEY or OPENROUTER_API_KEY in .env")
-    if not _key_is_clean(key):
+    if not secret.is_header_safe():
         # Never echo the key, not even a fragment: it may be a real key with a stray newline.
         raise JevAuthError(f"API key contains invalid characters (check {cfg['env_var']} for whitespace or quotes)")
 
-    headers = {"Authorization": f"Bearer {key}", "Content-Type": "application/json"}
     data = _serialize_body(cfg["model"], state, questions)
     started = time.monotonic()
     last_error = "no attempt made"
@@ -282,29 +349,30 @@ def call_jev(
         retry_after = None
         header_rejected = False
         try:
-            resp = requests.post(cfg["endpoint"], headers=headers, data=data, timeout=timeout)
+            resp = _post(cfg["endpoint"], secret, data, timeout)
         except (requests.exceptions.InvalidHeader, UnicodeError):
             # These messages can quote the Authorization header. Bind nothing and raise only after
             # the except block has exited, so the new error's __context__ can't reach the original.
             header_rejected = True
         except requests.exceptions.RequestException as exc:
             # A retried timeout can bill twice if the server did process it; input pricing is tiny, accepted.
-            last_error = f"Network error: {_truncate(exc)}"
+            last_error = f"Network error: {_clean(secret, exc)}"
         else:
             status = resp.status_code
             if status == 200:
                 try:
                     body, input_tokens = _parse_ok_body(resp)
                 except _MalformedResponse as exc:
-                    last_error = f"Malformed 200 response: {exc}"
+                    last_error = f"Malformed 200 response: {_clean(secret, exc)}"
                 else:
                     model = body.get("model")
-                    _check_model(name, model)
+                    if not _model_accepted(name, model):
+                        raise JevModelMismatch(_clean(secret, _model_mismatch_message(name, model)))
                     answers = body.get("answers")
                     if not answers_match(answers, questions):
                         raise JevResponseMismatch(
                             f"Jev response doesn't match questions: asked {_truncate(sorted(map(str, questions)))}, "
-                            f"got {_truncate(repr(answers))}"
+                            f"got {_clean(secret, repr(answers))}"
                         )
                     return JevResult(
                         answers=answers,
@@ -315,7 +383,7 @@ def call_jev(
                         provider=name,
                     )
             else:
-                message = _error_message(resp)
+                message = _clean(secret, _error_message(resp))
                 if status == 422:
                     raise JevValidationError(
                         f"HTTP 422: {message}. The questions passed local checks, so the request builder has a bug."
@@ -363,6 +431,9 @@ def cached_call(
     """
     validate_questions(questions)
     name = resolve_provider(provider)
+    if kwargs.get("api_key") is not None:
+        # Wrap before anything else so this frame's kwargs never hold the raw key.
+        kwargs["api_key"] = _Secret.resolve(kwargs["api_key"], PROVIDERS[name]["env_var"])
     try:
         key = cache_key("jev", CACHE_SCHEMA, PROVIDERS[name]["model"], state, questions)
     except ValueError as exc:
