@@ -24,5 +24,17 @@ if ! git rev-list $log_opts >/dev/null; then
   echo "pre-push: git could not list the commits being pushed; refusing to push." >&2
   exit 1
 fi
-gitleaks git --redact --no-banner --log-opts="$log_opts"
-printf '%s\n' "$refs" | python3 scripts/private_guard.py --pre-push
+# Fail closed on anything but a clean run: gitleaks exits 0 with "no leaks found"
+# even when its git log call errors out, so its log is checked for ERR lines too.
+# (--redact keeps secret values out of the captured output.)
+if ! gitleaks_out=$(gitleaks git --redact --no-banner --log-opts="$log_opts" 2>&1); then
+  printf '%s\n' "$gitleaks_out" >&2
+  echo "pre-push: gitleaks found leaks or failed; refusing to push." >&2
+  exit 1
+fi
+printf '%s\n' "$gitleaks_out" >&2
+if printf '%s\n' "$gitleaks_out" | grep -Eq 'ERR|\[git\]'; then
+  echo "pre-push: gitleaks reported an error (see above), so the scan may be incomplete; refusing to push." >&2
+  exit 1
+fi
+printf '%s\n' "$refs" | python3 scripts/private_guard.py --pre-push --remote "$1"

@@ -706,7 +706,7 @@ def test_required_blocklist_with_empty_file_fails(tmp_path):
 # The real hook scripts, end to end. gitleaks is stubbed with a no-op script
 # earlier on PATH so these tests exercise our hooks, not gitleaks.
 
-def _hooked_repo(tmp_path, stub_gitleaks=True):
+def _hooked_repo(tmp_path, stub_gitleaks=True, stub_tail="exit 0"):
     repo, _ = _repo_with_commit(tmp_path)
     for sub in ("scripts", "adsaudit"):
         shutil.copytree(REPO_ROOT / sub, repo / sub, ignore=shutil.ignore_patterns("__pycache__"))
@@ -717,7 +717,7 @@ def _hooked_repo(tmp_path, stub_gitleaks=True):
     stub_dir.mkdir()
     stub = stub_dir / ("gitleaks" if stub_gitleaks else "unused-stub")
     # Records its arguments (one per line) so tests can check what the hook passed.
-    stub.write_text(f'#!/bin/sh\nprintf "%s\\n" "$@" > "{stub_dir}/gitleaks-args"\nexit 0\n')
+    stub.write_text(f'#!/bin/sh\nprintf "%s\\n" "$@" > "{stub_dir}/gitleaks-args"\n{stub_tail}\n')
     stub.chmod(0o755)
     remote = tmp_path / "remote.git"
     subprocess.run(["git", "init", "-q", "--bare", str(remote)], check=True)
@@ -831,6 +831,79 @@ def test_pre_push_hook_gitleaks_scans_merge_only_content(tmp_path):
     assert "refs/heads/main" not in refs
 
 
+def _remote_refs(remote):
+    return subprocess.run(["git", "for-each-ref", "--format=%(refname)"], cwd=remote,
+                          capture_output=True, text=True).stdout.split()
+
+
+def test_pre_push_hook_refuses_when_gitleaks_logs_an_error(tmp_path):
+    # gitleaks prints git failures as ERR lines yet still exits 0 with "no leaks found".
+    tail = "echo 'ERR [git] fatal: bad parent line in commit' >&2\necho 'INF no leaks found' >&2\nexit 0"
+    repo, env, remote = _hooked_repo(tmp_path, stub_tail=tail)
+    result = _hooked_git(repo, env, "push", "-q", "origin", "HEAD:refs/heads/main")
+    assert result.returncode != 0, _out(result)
+    assert "refusing to push" in _out(result)
+    assert _remote_refs(remote) == []
+
+
+def test_pre_push_hook_refuses_when_gitleaks_fails(tmp_path):
+    repo, env, remote = _hooked_repo(tmp_path, stub_tail="exit 2")
+    result = _hooked_git(repo, env, "push", "-q", "origin", "HEAD:refs/heads/main")
+    assert result.returncode != 0, _out(result)
+    assert _remote_refs(remote) == []
+
+
+@pytest.mark.skipif(shutil.which("gitleaks") is None, reason="needs the real gitleaks")
+def test_pre_push_hook_refuses_malformed_commit_gitleaks_cannot_read(tmp_path):
+    repo, env, remote = _hooked_repo(tmp_path, stub_gitleaks=False)
+    tree = _git(repo, "rev-parse", "HEAD^{tree}").stdout.decode().strip()
+    parent = _git(repo, "rev-parse", "HEAD").stdout.decode().strip()
+    who = "T <t@example.com> 1700000000 +0000"
+    body = f"tree {tree}\nparent {parent}\nauthor {who}\ncommitter {who}\nparent x\n\nmsg\n".encode()
+    sha = subprocess.run([*GIT, "hash-object", "-t", "commit", "--literally", "-w", "--stdin"], cwd=repo,
+                         input=body, capture_output=True, check=True).stdout.decode().strip()
+    result = _hooked_git(repo, env, "push", "-q", "origin", f"{sha}:refs/heads/main")
+    assert result.returncode != 0, _out(result)
+    assert "refusing to push" in _out(result)
+    assert _remote_refs(remote) == []
+
+
+def test_pre_push_hook_allows_deleting_term_named_remote_branch_after_fetch(tmp_path):
+    repo, env, remote = _hooked_repo(tmp_path)
+    assert _hooked_git(repo, env, "push", "-q", "origin", "HEAD:refs/heads/main").returncode == 0
+    sha = _git(repo, "rev-parse", "HEAD").stdout.decode().strip()
+    subprocess.run(["git", "update-ref", "refs/heads/zzsecretbrand-wip", sha], cwd=remote, check=True)
+    _hooked_git(repo, env, "fetch", "-q", "origin")
+    assert "refs/remotes/origin/zzsecretbrand-wip" in _git(repo, "for-each-ref").stdout.decode()
+    result = _hooked_git(repo, env, "push", "-q", "origin", "--delete", "zzsecretbrand-wip")
+    assert result.returncode == 0, _out(result)
+    assert "refs/heads/zzsecretbrand-wip" not in _remote_refs(remote)
+
+
+def test_tracking_ref_with_term_still_blocks_other_pushes(tmp_path):
+    repo, sha = _repo_with_commit(tmp_path)
+    _git(repo, "update-ref", "refs/remotes/origin/zzsecretbrand-wip", sha)
+    stdin = f"refs/heads/main {sha} refs/heads/main {ZERO}\n"
+    result = _guard(tmp_path, repo, "--pre-push", "--remote", "origin", stdin=stdin)
+    assert result.returncode == 1, _out(result)
+    stdin = f"(delete) {ZERO} refs/heads/zzsecretbrand-wip {sha}\n"
+    result = _guard(tmp_path, repo, "--pre-push", "--remote", "origin", stdin=stdin)
+    assert result.returncode == 0, _out(result)
+    result = _guard(tmp_path, repo, "--pre-push", "--remote", "upstream", stdin=stdin)
+    assert result.returncode == 1, _out(result)  # deleting on another remote doesn't excuse it
+
+
+def test_backslashes_in_paths_are_escaped(tmp_path):
+    repo = _init_repo(tmp_path)
+    blob = subprocess.run([*GIT, "hash-object", "-w", "--stdin"], cwd=repo, input=b"x\n",
+                          capture_output=True, check=True).stdout.decode().strip()
+    _git(repo, "update-index", "--add", "--cacheinfo", f"100644,{blob},workspaces/a\\nb.yaml")
+    result = _guard(tmp_path, repo, "--staged")
+    assert result.returncode == 1, _out(result)
+    # A real backslash-n in a name must not look like an escaped newline.
+    assert "workspaces/a\\\\nb.yaml" in result.stdout, result.stdout
+
+
 # Raw commit objects
 
 def _write_raw_commit(repo, body: bytes):
@@ -862,6 +935,54 @@ def test_history_scans_message_past_a_nul_byte(tmp_path):
     _write_raw_commit(repo, _raw_commit_base(repo) + b"\nclean subject\x00 zzsecretbrand\n")
     result = _guard(tmp_path, repo, "--history")
     assert result.returncode == 1, _out(result)
+    assert TERM not in _out(result).lower()
+
+
+def test_duplicate_author_line_is_scanned(tmp_path):
+    repo, _ = _repo_with_commit(tmp_path)
+    _git(repo, "branch", "-M", "main")
+    _write_raw_commit(repo, _raw_commit_base(repo)
+                      + b"author ZZSecretBrand <x@example.com> 1700000000 +0000\n\nok\n")
+    result = _guard(tmp_path, repo, "--history")
+    assert result.returncode == 1, _out(result)
+    assert TERM not in _out(result).lower()
+
+
+def test_parent_line_out_of_place_is_scanned(tmp_path):
+    repo, _ = _repo_with_commit(tmp_path)
+    _git(repo, "branch", "-M", "main")
+    _write_raw_commit(repo, _raw_commit_base(repo) + b"parent zzsecretbrand\n\nok\n")
+    result = _guard(tmp_path, repo, "--history")
+    assert result.returncode == 1, _out(result)
+
+
+def test_parent_line_that_is_not_a_sha_is_scanned(tmp_path):
+    repo, _ = _repo_with_commit(tmp_path)
+    _git(repo, "branch", "-M", "main")
+    tree = _git(repo, "rev-parse", "HEAD^{tree}").stdout.decode().strip()
+    who = b"T <t@example.com> 1700000000 +0000"
+    body = f"tree {tree}\n".encode() + b"parent zzsecretbrand\nauthor " + who + b"\ncommitter " + who + b"\n\nok\n"
+    sha = subprocess.run([*GIT, "hash-object", "-t", "commit", "-w", "--literally", "--stdin"], cwd=repo,
+                         input=body, capture_output=True, check=True).stdout.decode().strip()
+    # update-ref won't point at an unparsable commit, so write the ref file directly.
+    (repo / ".git" / "refs" / "heads" / "main").write_text(sha + "\n")
+    result = _guard(tmp_path, repo, "--history")
+    # Either the header scan or git's own parse failure must refuse; both fail closed.
+    assert result.returncode == 1, _out(result)
+    assert TERM not in _out(result).lower()
+    assert "Traceback" not in _out(result)
+
+
+def test_duplicate_tag_header_is_scanned(tmp_path):
+    repo, sha = _repo_with_commit(tmp_path)
+    body = (f"object {sha}\ntype commit\ntag v1\ntagger T <t@example.com> 1700000000 +0000\n"
+            "tag ZZSecretBrand\n\nclean\n").encode()
+    tag = subprocess.run([*GIT, "hash-object", "-t", "tag", "--literally", "-w", "--stdin"], cwd=repo,
+                         input=body, capture_output=True, check=True).stdout.decode().strip()
+    _git(repo, "update-ref", "refs/tags/v1", tag)
+    result = _guard(tmp_path, repo, "--history")
+    assert result.returncode == 1, _out(result)
+    assert "tag message contains blocklist term #1" in result.stdout
     assert TERM not in _out(result).lower()
 
 

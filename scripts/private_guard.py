@@ -20,9 +20,12 @@ is listed with a single `git log`, so a full scan stays fast.
 
 Commits and annotated tags are scanned as raw objects: the message plus every
 header (encoding, mergetag, signatures, anything unusual), including text after
-a NUL byte that `git log` would cut off. Author, committer and tagger lines are
-skipped: they're people, not client brands, and would mostly be false positives.
-Tree, parent, object and type lines are only object ids.
+a NUL byte that `git log` would cut off. Only the expected headers, in their
+expected order, are skipped: a commit's leading `tree <id>`, the `parent <id>`
+lines right after it, then the first `author` and `committer`; a tag's leading
+`object <id>`, `type`, `tag` (checked as a ref name instead) and `tagger`.
+Author, committer and tagger are people, not client brands, and would mostly be
+false positives. Any duplicate or out-of-place header line is scanned.
 """
 
 from __future__ import annotations
@@ -56,10 +59,7 @@ SHA_RE = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")  # SHA-1 or SHA-256
 ZERO_RE = re.compile(r"0+")
 # What --history covers. The stash is local scratch space and is never pushed.
 HISTORY_REVS = ("--exclude=refs/stash", "--all")
-# Raw object header lines that aren't scanned (see the module docstring). A tag's
-# own `tag <name>` line is checked as a ref name instead.
-COMMIT_SKIP_HEADERS = {b"tree", b"parent", b"author", b"committer"}
-TAG_SKIP_HEADERS = {b"object", b"type", b"tagger", b"tag"}
+ID_LINE_RE = re.compile(rb"([a-z]+) ([0-9a-f]{40}(?:[0-9a-f]{24})?)")
 
 
 def _git(*args: str) -> bytes:
@@ -199,22 +199,59 @@ def _history_files(revs: list[str]) -> list[tuple[str, str, str]]:
     return out
 
 
-def _object_text(raw: bytes, skip: set[bytes]) -> str:
-    """A raw commit/tag object minus the skipped header lines, as text to scan.
+def _id_line(line: bytes, key: bytes) -> str | None:
+    """The object id if line is exactly `<key> <40 or 64 hex>`, else None."""
+    match = ID_LINE_RE.fullmatch(line)
+    return match.group(2).decode() if match and match.group(1) == key else None
 
-    Continuation lines (a multi-line header such as gpgsig or mergetag) start
-    with a space, so they're kept. Bytes that aren't UTF-8 are also read as
-    Latin-1, since the object may declare another encoding.
-    """
-    header, _, message = raw.partition(b"\n\n")
-    kept = [line for line in header.split(b"\n") if line.split(b" ", 1)[0] not in skip]
-    body = b"\n".join(kept) + b"\n\n" + message
+
+def _scan_text(lines: list[bytes], message: bytes) -> str:
+    """Remaining header lines plus the message, as text to scan. Bytes that
+    aren't UTF-8 are also read as Latin-1, since the object may declare
+    another encoding."""
+    body = b"\n".join(lines) + b"\n\n" + message
     texts = [body.decode("utf-8", "ignore")]
     try:
         body.decode("utf-8")
     except UnicodeDecodeError:
         texts.append(body.decode("latin-1"))
     return "\n".join(texts)
+
+
+def _commit_text(raw: bytes) -> str:
+    """A raw commit minus its expected leading headers (see module docstring)."""
+    header, _, message = raw.partition(b"\n\n")
+    lines = header.split(b"\n")
+    i = 0
+    if i < len(lines) and _id_line(lines[i], b"tree"):
+        i += 1
+        while i < len(lines) and _id_line(lines[i], b"parent"):
+            i += 1
+    if i < len(lines) and lines[i].startswith(b"author "):
+        i += 1
+    if i < len(lines) and lines[i].startswith(b"committer "):
+        i += 1
+    return _scan_text(lines[i:], message)
+
+
+def _parse_tag(raw: bytes) -> tuple[str | None, str | None, str]:
+    """(target id, tag name, text to scan) of a raw tag object."""
+    header, _, message = raw.partition(b"\n\n")
+    lines = header.split(b"\n")
+    target = name = None
+    i = 0
+    if i < len(lines):
+        target = _id_line(lines[i], b"object")
+        if target:
+            i += 1
+    if i < len(lines) and lines[i].startswith(b"type "):
+        i += 1
+    if i < len(lines) and lines[i].startswith(b"tag "):
+        name = os.fsdecode(lines[i][4:])
+        i += 1
+    if i < len(lines) and lines[i].startswith(b"tagger "):
+        i += 1
+    return target, name, _scan_text(lines[i:], message)
 
 
 def _check_commit_objects(scanner: Scanner, revs: list[str]) -> list[Violation]:
@@ -225,16 +262,8 @@ def _check_commit_objects(scanner: Scanner, revs: list[str]) -> list[Violation]:
         if obj is None or obj[0] != "commit":
             violations.append(Violation(label, "unreadable entry"))
             continue
-        violations.extend(check_message(label, _object_text(obj[1], COMMIT_SKIP_HEADERS), scanner.terms))
+        violations.extend(check_message(label, _commit_text(obj[1]), scanner.terms))
     return violations
-
-
-def _tag_fields(data: bytes) -> dict[str, str]:
-    fields: dict[str, str] = {}
-    for line in data.partition(b"\n\n")[0].decode("utf-8", "replace").splitlines():
-        key, _, value = line.partition(" ")
-        fields.setdefault(key, value)
-    return fields
 
 
 def _check_ref_target(scanner: Scanner, sha: str, label: str, seen: set[str]) -> list[Violation]:
@@ -254,11 +283,14 @@ def _check_ref_target(scanner: Scanner, sha: str, label: str, seen: set[str]) ->
             break
         kind, data = obj
         if kind == "tag":
-            fields = _tag_fields(data)
-            violations.extend(check_ref(fields.get("tag", ""), terms))
-            violations.extend(check_message(label, _object_text(data, TAG_SKIP_HEADERS), terms,
-                                            kind="tag message"))
-            sha = fields.get("object", "")
+            target, name, text = _parse_tag(data)
+            if name is not None:
+                violations.extend(check_ref(name, terms))
+            violations.extend(check_message(label, text, terms, kind="tag message"))
+            if target is None:
+                violations.append(Violation(label, "unreadable entry"))  # can't follow it
+                break
+            sha = target
         elif kind == "blob":
             violations.extend(Violation(label, r) for r in content_reasons(data, terms))
             break
@@ -273,7 +305,11 @@ def _check_ref_target(scanner: Scanner, sha: str, label: str, seen: set[str]) ->
     return violations
 
 
-def check_history(scanner: Scanner, pushed: list[str] = ()) -> list[Violation]:
+def check_history(
+    scanner: Scanner, pushed: list[str] = (), exempt_ref_names: frozenset[str] = frozenset()
+) -> list[Violation]:
+    """exempt_ref_names: local refs whose *names* aren't checked (what they
+    point at still is). Used for tracking refs of remote branches being deleted."""
     terms = scanner.terms
     violations: list[Violation] = []
     seen: set[str] = set()
@@ -282,7 +318,8 @@ def check_history(scanner: Scanner, pushed: list[str] = ()) -> list[Violation]:
         sha, _, ref = os.fsdecode(line).partition(" ")
         if ref == "refs/stash":
             continue
-        violations.extend(check_ref(ref, terms))
+        if ref not in exempt_ref_names:
+            violations.extend(check_ref(ref, terms))
         violations.extend(_check_ref_target(scanner, sha, display_ref(ref, terms), seen))
 
     extra = []
@@ -306,9 +343,12 @@ def check_history(scanner: Scanner, pushed: list[str] = ()) -> list[Violation]:
     return violations
 
 
-def check_pre_push(scanner: Scanner, stdin: bytes) -> list[Violation]:
+def check_pre_push(scanner: Scanner, stdin: bytes, remote: str | None = None) -> list[Violation]:
+    """remote: the remote's name (the pre-push hook's $1), so deleting
+    `refs/heads/<b>` there also excuses the name of `refs/remotes/<remote>/<b>`."""
     violations = []
     pushed = []
+    exempt = set()
     for line in stdin.splitlines():
         fields = line.split()
         if len(fields) != 4:
@@ -316,7 +356,10 @@ def check_pre_push(scanner: Scanner, stdin: bytes) -> list[Violation]:
         local_ref, local_sha, remote_ref = (os.fsdecode(f) for f in fields[:3])
         if ZERO_RE.fullmatch(local_sha):
             # A deletion pushes no objects and no new name: removing a remote
-            # ref whose name leaks a term is exactly what should be allowed.
+            # ref whose name leaks a term is exactly what should be allowed,
+            # along with its local tracking ref, which git removes afterwards.
+            if remote and remote_ref.startswith("refs/heads/"):
+                exempt.add(f"refs/remotes/{remote}/{remote_ref[len('refs/heads/'):]}")
             continue
         violations.extend(check_ref(local_ref, scanner.terms))
         violations.extend(check_ref(remote_ref, scanner.terms))
@@ -324,7 +367,7 @@ def check_pre_push(scanner: Scanner, stdin: bytes) -> list[Violation]:
             pushed.append(local_sha)
         else:
             violations.append(Violation("pushed object", "unreadable entry"))
-    violations.extend(check_history(scanner, list(dict.fromkeys(pushed))))
+    violations.extend(check_history(scanner, list(dict.fromkeys(pushed)), frozenset(exempt)))
     return violations
 
 
@@ -342,10 +385,11 @@ def check_message_file(path: str, terms: list[str]) -> list[Violation]:
 
 def _printable(text: str) -> str:
     """Escape control and format characters (newlines, bidi overrides) so a
-    crafted path or ref can't forge or disguise output lines."""
+    crafted path or ref can't forge or disguise output lines. Backslashes are
+    escaped too, so a literal "\\n" in a name can't pass for an escaped newline."""
     return "".join(
         ch.encode("unicode_escape").decode("ascii")
-        if unicodedata.category(ch) in ("Cc", "Cf", "Zl", "Zp") else ch
+        if ch == "\\" or unicodedata.category(ch) in ("Cc", "Cf", "Zl", "Zp") else ch
         for ch in text
     )
 
@@ -357,6 +401,7 @@ def main(argv: list[str] | None = None) -> int:
     mode.add_argument("--all", action="store_true")
     mode.add_argument("--history", action="store_true")
     mode.add_argument("--pre-push", action="store_true")
+    parser.add_argument("--remote", metavar="NAME", help="with --pre-push: the remote being pushed to")
     mode.add_argument("--message", metavar="FILE")
     args = parser.parse_args(argv)
     sys.stdout.reconfigure(errors="backslashreplace")  # undecodable path bytes must not crash output
@@ -380,16 +425,26 @@ def main(argv: list[str] | None = None) -> int:
         violations = check_message_file(args.message, terms)
     else:
         stdin = sys.stdin.buffer.read() if args.pre_push else b""
-        with ObjectReader() as reader:
-            scanner = Scanner(terms, reader)
-            if args.staged:
-                violations = check_staged(scanner)
-            elif args.all:
-                violations = check_all(scanner)
-            elif args.history:
-                violations = check_history(scanner)
-            else:
-                violations = check_pre_push(scanner, stdin)
+        try:
+            with ObjectReader() as reader:
+                scanner = Scanner(terms, reader)
+                if args.staged:
+                    violations = check_staged(scanner)
+                elif args.all:
+                    violations = check_all(scanner)
+                elif args.history:
+                    violations = check_history(scanner)
+                else:
+                    violations = check_pre_push(scanner, stdin, args.remote)
+        except subprocess.CalledProcessError as exc:
+            # Fail closed, without echoing git's stderr (it can quote paths).
+            args_ = list(exc.cmd[1:])
+            while args_ and args_[0].startswith("-"):
+                args_ = args_[2:] if args_[0] == "-c" else args_[1:]
+            subcommand = args_[0] if args_ else "?"
+            print(f"Private-data guard: `git {subcommand}` failed (exit {exc.returncode}); "
+                  "refusing to continue.", file=sys.stderr)
+            return 1
 
     for v in violations:
         print(f"BLOCKED {_printable(v.path)}: {v.reason}")
