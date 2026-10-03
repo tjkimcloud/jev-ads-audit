@@ -71,7 +71,12 @@ def test_formula_injection_is_neutralised(conn, tmp_path):
 
 def test_negative_numbers_stay_numeric(conn, tmp_path):
     run_id = start_run(conn, "acme-demo", "competitor", {})
-    record_cost(conn, run_id, "jev", "judge", 10, "input_token", 0.5, actual_usd=-0.25)
+    # record_cost rejects negative costs; write the row directly to test the exporter alone.
+    conn.execute(
+        "INSERT INTO costs (run_id, provider, stage, units, unit, estimated_usd, actual_usd, at) "
+        "VALUES (?, 'jev', 'judge', 10, 'input_token', 0.5, -0.25, 'x')",
+        (run_id,),
+    )
     folder = export_csv(conn, tmp_path / "exports")
     header, row = _read(folder / "costs.csv")
     assert row[header.index("actual_usd")] == "-0.25"
