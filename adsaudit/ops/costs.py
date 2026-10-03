@@ -2,9 +2,17 @@
 
 from __future__ import annotations
 
+import math
 import sqlite3
 
 from adsaudit.ops.manifest import utc_now
+from adsaudit.ops.prices import check_bucket
+
+
+def check_cost(name: str, usd: float) -> None:
+    """ValueError unless usd is a finite number >= 0."""
+    if not (isinstance(usd, (int, float)) and math.isfinite(usd) and usd >= 0):
+        raise ValueError(f"{name} must be a finite number >= 0, got {usd!r}")
 
 
 def record_cost(
@@ -17,6 +25,10 @@ def record_cost(
     estimated_usd: float,
     actual_usd: float | None = None,
 ) -> None:
+    check_bucket(provider)
+    check_cost("estimated_usd", estimated_usd)
+    if actual_usd is not None:
+        check_cost("actual_usd", actual_usd)
     conn.execute(
         "INSERT INTO costs (run_id, provider, stage, units, unit, estimated_usd, actual_usd, at) "
         "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",

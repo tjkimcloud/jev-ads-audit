@@ -167,6 +167,18 @@ def _price_key(ws: Workspace, key: str) -> str:
     return PROVIDER_PRICES[(_role(key), provider)]
 
 
+def bucket_for(role: str, ws: Workspace) -> str:
+    """The budget bucket a `providers` role spends from, e.g. "judge" -> "jev", "meta_eu" -> "meta_api".
+
+    ValueError for a name that isn't a role; EstimateConfigError if the role's provider is
+    unset or has no price.
+    """
+    if role not in PROVIDER_KEYS:
+        raise ValueError(f"unknown role {role!r}; expected one of {list(PROVIDER_KEYS)}")
+    _check_providers(ws.providers)
+    return PRICES[_price_key(ws, role)].provider
+
+
 def _check_all_sampling(channel: Channel, sampling: ChannelSampling) -> None:
     # Checked for both modes so a pilot run can't hide a "full" value that would fail later.
     if channel != Channel.META and "all" in (sampling.pilot_per_brand, sampling.full_per_brand):
@@ -236,6 +248,11 @@ def estimate(ws: Workspace, mode: Mode = "full") -> Estimate:
             f"google: {ASSUMPTIONS.google_search_share:.0%} of ads assumed search (no image); "
             f"{ASSUMPTIONS.assets_per_ad[Channel.GOOGLE]:g} images/ad"
         )
+    if Channel.GOOGLE in ws.channels and EU_UNIT in units_by_region:
+        notes.append("Google EU counted as one region unit")
+    uk = {"UK", "GB"} & {r.strip().upper() for r in ws.regions}
+    if Channel.META in ws.channels and uk and ws.providers.get("meta_eu") == "meta_api":
+        notes.append("UK Meta ads assumed covered by the Meta Ad Library API (verify)")
     if any(c in REGION_SCOPED for c in ws.channels):
         notes.append(
             f"regions {', '.join(units_by_region)} (EU/UK regions collected once): "

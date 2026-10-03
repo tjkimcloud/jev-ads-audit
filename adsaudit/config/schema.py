@@ -5,6 +5,7 @@ Validation runs on load, so a typo fails with its field path before any paid cal
 
 from __future__ import annotations
 
+import re
 from enum import StrEnum
 from typing import Annotated, Any, Literal
 
@@ -65,6 +66,9 @@ class Budgets(_Strict):
     confirm_above_usd: NonNegFloat = 5.0
 
 
+_REGION = re.compile(r"^(?:[A-Z]{2}|EU)$")
+
+
 class Workspace(_Strict):
     name: str = Field(min_length=1)
     subject: Subject
@@ -81,6 +85,20 @@ class Workspace(_Strict):
     digest_owner: str | None = None
     review_capacity_minutes: NonNegInt = 45
     prompts: list[str] = Field(default_factory=list)
+
+    @field_validator("regions", mode="before")
+    @classmethod
+    def _normalize_regions(cls, v: Any) -> Any:
+        # Two-letter country codes (ISO 3166-1 alpha-2, plus UK) or "EU"; " us" becomes "US".
+        if not isinstance(v, list):
+            return v
+        out = []
+        for region in v:
+            code = region.strip().upper() if isinstance(region, str) else region
+            if not isinstance(code, str) or not _REGION.match(code):
+                raise ValueError(f'regions must be two-letter country codes or "EU", got {region!r}')
+            out.append(code)
+        return out
 
     @model_validator(mode="after")
     def _check_brands(self) -> "Workspace":

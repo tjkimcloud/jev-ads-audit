@@ -386,3 +386,18 @@ def test_acme_full_estimate_matches_hand_calculation():
         "chatgpt": ("Acme Data", "Globex Leads", "Initech Intel"),
     }
     assert result.uncapped == ()
+
+
+def test_eu_and_uk_assumptions_are_listed_when_relevant():
+    google = _ws(channels=["google"], regions=["US", "DE"], sampling={"google": {"full_per_brand": 10}})
+    used = estimate(google, "full").assumptions_used
+    assert "Google EU counted as one region unit" in used
+    assert "UK Meta ads assumed covered by the Meta Ad Library API (verify)" not in used
+    meta_uk = _ws(channels=["meta"], regions=["UK"], sampling={"meta": {"full_per_brand": 10}})
+    used = estimate(meta_uk, "full").assumptions_used
+    assert "UK Meta ads assumed covered by the Meta Ad Library API (verify)" in used
+    assert "Google EU counted as one region unit" not in used
+    us_only = _ws(channels=["google", "meta"], sampling={"google": {"full_per_brand": 10}, "meta": {"full_per_brand": 10}})
+    used = estimate(us_only, "full").assumptions_used
+    assert "Google EU counted as one region unit" not in used
+    assert "UK Meta ads assumed covered by the Meta Ad Library API (verify)" not in used

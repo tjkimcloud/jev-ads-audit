@@ -35,6 +35,16 @@ PRICES: dict[str, UnitPrice] = {
     "claude_profile": UnitPrice("anthropic", "synth", "brand_profile", 0.10, "estimate"),
 }
 
+# Budget buckets: the only provider names allowed in the cost ledger and in per-run caps.
+BUDGET_BUCKETS: frozenset[str] = frozenset(p.provider for p in PRICES.values())
+
+
+def check_bucket(provider: str) -> None:
+    """ValueError unless `provider` is a budget bucket (e.g. "jev", not the role's "typesafe")."""
+    if provider not in BUDGET_BUCKETS:
+        raise ValueError(f"{provider!r} is not a budget bucket; use one of {sorted(BUDGET_BUCKETS)}")
+
+
 # (role, provider) -> PRICES key. Roles are the `providers` keys in workspace.yaml, with
 # meta_us/meta_eu collapsed to "meta". A provider missing here has no price: estimating fails.
 PROVIDER_PRICES: dict[tuple[str, str], str] = {
