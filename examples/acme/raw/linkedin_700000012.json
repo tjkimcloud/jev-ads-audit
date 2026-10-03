@@ -1,0 +1,56 @@
+{
+  "platform": "linkedin",
+  "library_id": "700000012",
+  "sub_platform": "feed",
+  "advertiser": {
+    "name": "Globex Leads",
+    "platform_id": "globex-leads",
+    "kind": "page"
+  },
+  "library_url": "https://example.invalid/library/linkedin/700000012",
+  "format": "image",
+  "regions": [
+    "US",
+    "UK"
+  ],
+  "first_seen": "2026-03-13",
+  "last_seen": "2026-03-29",
+  "still_active": false,
+  "paid_by": null,
+  "flags": {
+    "thought_leader": false,
+    "partnership": false,
+    "lead_form": false
+  },
+  "variants": [
+    {
+      "body": "10,000+ teams find buyers with Globex Leads. Get 50 free leads today.",
+      "headline": "=HYPERLINK(\"https://example.invalid/claim\",\"Claim 50 free leads\")",
+      "description": null,
+      "cta_text": "Sign up",
+      "display_url": null,
+      "destination_url": "https://globex-leads.example/free-leads",
+      "primary_text_cutoff": null,
+      "assets": [
+        {
+          "kind": "image",
+          "source_url": "https://example.invalid/acme-demo/li-globex-2.jpg",
+          "position": 0,
+          "width": 1200,
+          "height": 627,
+          "duration_s": null,
+          "transcript": null,
+          "ocr_text": "50 free leads"
+        }
+      ]
+    }
+  ],
+  "provenance": {
+    "source": "synthetic",
+    "adapter_version": "make_acme_ads/1",
+    "collected_at": "2026-10-01T12:00:00Z",
+    "filters": {
+      "seed": 20261001
+    }
+  }
+}

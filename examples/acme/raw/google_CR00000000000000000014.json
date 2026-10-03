@@ -1,0 +1,55 @@
+{
+  "platform": "google",
+  "library_id": "CR00000000000000000014",
+  "sub_platform": "display",
+  "advertiser": {
+    "name": "Initech Intel",
+    "platform_id": "AR00000000000000000003",
+    "kind": "legal_entity"
+  },
+  "library_url": "https://example.invalid/library/google/CR00000000000000000014",
+  "format": "display",
+  "regions": [
+    "UK"
+  ],
+  "first_seen": "2026-04-14",
+  "last_seen": "2026-08-09",
+  "still_active": false,
+  "paid_by": null,
+  "flags": {
+    "thought_leader": false,
+    "partnership": false,
+    "lead_form": false
+  },
+  "variants": [
+    {
+      "body": null,
+      "headline": null,
+      "description": null,
+      "cta_text": null,
+      "display_url": null,
+      "destination_url": "https://www.initech-intel.example/",
+      "primary_text_cutoff": null,
+      "assets": [
+        {
+          "kind": "image",
+          "source_url": "https://example.invalid/acme-demo/gd-initech-300x600.jpg",
+          "position": 0,
+          "width": 300,
+          "height": 600,
+          "duration_s": null,
+          "transcript": null,
+          "ocr_text": "Know the stack.\nWin the deal."
+        }
+      ]
+    }
+  ],
+  "provenance": {
+    "source": "synthetic",
+    "adapter_version": "make_acme_ads/1",
+    "collected_at": "2026-10-01T12:00:00Z",
+    "filters": {
+      "seed": 20261001
+    }
+  }
+}

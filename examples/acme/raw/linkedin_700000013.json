@@ -1,0 +1,55 @@
+{
+  "platform": "linkedin",
+  "library_id": "700000013",
+  "sub_platform": "feed",
+  "advertiser": {
+    "name": "Globex Leads",
+    "platform_id": "globex-leads",
+    "kind": "page"
+  },
+  "library_url": "https://example.invalid/library/linkedin/700000013",
+  "format": "video",
+  "regions": [
+    "US"
+  ],
+  "first_seen": "2026-03-12",
+  "last_seen": "2026-07-16",
+  "still_active": false,
+  "paid_by": null,
+  "flags": {
+    "thought_leader": false,
+    "partnership": false,
+    "lead_form": false
+  },
+  "variants": [
+    {
+      "body": "Watch: an SDR books 3x more meetings in one week with Globex intent alerts.",
+      "headline": "3x more meetings",
+      "description": null,
+      "cta_text": "Watch now",
+      "display_url": null,
+      "destination_url": "https://globex-leads.example/customers/story",
+      "primary_text_cutoff": null,
+      "assets": [
+        {
+          "kind": "video",
+          "source_url": "https://example.invalid/acme-demo/li-globex-video.mp4",
+          "position": 0,
+          "width": 1920,
+          "height": 1080,
+          "duration_s": 45.0,
+          "transcript": "This is Monday. By Friday, three times the meetings. Here's what changed.",
+          "ocr_text": null
+        }
+      ]
+    }
+  ],
+  "provenance": {
+    "source": "synthetic",
+    "adapter_version": "make_acme_ads/1",
+    "collected_at": "2026-10-01T12:00:00Z",
+    "filters": {
+      "seed": 20261001
+    }
+  }
+}

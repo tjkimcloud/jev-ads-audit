@@ -1,0 +1,55 @@
+{
+  "platform": "google",
+  "library_id": "CR00000000000000000006",
+  "sub_platform": "display",
+  "advertiser": {
+    "name": "Acme Data",
+    "platform_id": "AR00000000000000000001",
+    "kind": "legal_entity"
+  },
+  "library_url": "https://example.invalid/library/google/CR00000000000000000006",
+  "format": "display",
+  "regions": [
+    "UK"
+  ],
+  "first_seen": "2025-11-07",
+  "last_seen": "2026-10-01",
+  "still_active": true,
+  "paid_by": null,
+  "flags": {
+    "thought_leader": false,
+    "partnership": false,
+    "lead_form": false
+  },
+  "variants": [
+    {
+      "body": null,
+      "headline": null,
+      "description": null,
+      "cta_text": null,
+      "display_url": null,
+      "destination_url": "https://www.acme-data.example/pricing?utm_source=google&utm_medium=cpc&gclid=SYNTH456",
+      "primary_text_cutoff": null,
+      "assets": [
+        {
+          "kind": "image",
+          "source_url": "https://example.invalid/acme-demo/gd-acme-300x250.jpg",
+          "position": 0,
+          "width": 300,
+          "height": 250,
+          "duration_s": null,
+          "transcript": null,
+          "ocr_text": "Verified data. Flat price.\nTry Acme Data"
+        }
+      ]
+    }
+  ],
+  "provenance": {
+    "source": "synthetic",
+    "adapter_version": "make_acme_ads/1",
+    "collected_at": "2026-10-01T12:00:00Z",
+    "filters": {
+      "seed": 20261001
+    }
+  }
+}

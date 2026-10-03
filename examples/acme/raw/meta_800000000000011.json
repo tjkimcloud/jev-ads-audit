@@ -1,0 +1,56 @@
+{
+  "platform": "meta",
+  "library_id": "800000000000011",
+  "sub_platform": "feed",
+  "advertiser": {
+    "name": "Globex Leads",
+    "platform_id": "100000000000002",
+    "kind": "page"
+  },
+  "library_url": "https://example.invalid/library/meta/800000000000011",
+  "format": "image",
+  "regions": [
+    "US",
+    "UK"
+  ],
+  "first_seen": "2025-12-25",
+  "last_seen": null,
+  "still_active": true,
+  "paid_by": null,
+  "flags": {
+    "thought_leader": false,
+    "partnership": false,
+    "lead_form": true
+  },
+  "variants": [
+    {
+      "body": "Download the outbound benchmark: reply rates by industry for 2026.",
+      "headline": "Outbound benchmark 2026",
+      "description": null,
+      "cta_text": "Download",
+      "display_url": null,
+      "destination_url": null,
+      "primary_text_cutoff": null,
+      "assets": [
+        {
+          "kind": "image",
+          "source_url": "https://example.invalid/acme-demo/fb-globex-leadgen.jpg",
+          "position": 0,
+          "width": 1080,
+          "height": 1080,
+          "duration_s": null,
+          "transcript": null,
+          "ocr_text": null
+        }
+      ]
+    }
+  ],
+  "provenance": {
+    "source": "synthetic",
+    "adapter_version": "make_acme_ads/1",
+    "collected_at": "2026-10-01T12:00:00Z",
+    "filters": {
+      "seed": 20261001
+    }
+  }
+}

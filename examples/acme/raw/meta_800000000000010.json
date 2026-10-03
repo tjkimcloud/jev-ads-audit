@@ -1,0 +1,76 @@
+{
+  "platform": "meta",
+  "library_id": "800000000000010",
+  "sub_platform": "feed",
+  "advertiser": {
+    "name": "Globex Leads",
+    "platform_id": "100000000000002",
+    "kind": "page"
+  },
+  "library_url": "https://example.invalid/library/meta/800000000000010",
+  "format": "image",
+  "regions": [
+    "US"
+  ],
+  "first_seen": "2025-11-26",
+  "last_seen": null,
+  "still_active": true,
+  "paid_by": null,
+  "flags": {
+    "thought_leader": false,
+    "partnership": false,
+    "lead_form": false
+  },
+  "variants": [
+    {
+      "body": "50 free leads. No card needed.",
+      "headline": "Start free",
+      "description": null,
+      "cta_text": "Sign Up",
+      "display_url": null,
+      "destination_url": "https://globex-leads.example/free-leads",
+      "primary_text_cutoff": null,
+      "assets": [
+        {
+          "kind": "image",
+          "source_url": "https://example.invalid/acme-demo/fb-globex-mv-1.jpg",
+          "position": 0,
+          "width": 1080,
+          "height": 1080,
+          "duration_s": null,
+          "transcript": null,
+          "ocr_text": null
+        }
+      ]
+    },
+    {
+      "body": "Your next 50 customers are already looking. Find them free.",
+      "headline": "Start free",
+      "description": null,
+      "cta_text": "Sign Up",
+      "display_url": null,
+      "destination_url": "https://globex-leads.example/free-leads",
+      "primary_text_cutoff": null,
+      "assets": [
+        {
+          "kind": "image",
+          "source_url": "https://example.invalid/acme-demo/fb-globex-mv-2.jpg",
+          "position": 0,
+          "width": 1080,
+          "height": 1080,
+          "duration_s": null,
+          "transcript": null,
+          "ocr_text": null
+        }
+      ]
+    }
+  ],
+  "provenance": {
+    "source": "synthetic",
+    "adapter_version": "make_acme_ads/1",
+    "collected_at": "2026-10-01T12:00:00Z",
+    "filters": {
+      "seed": 20261001
+    }
+  }
+}

@@ -1,0 +1,75 @@
+{
+  "platform": "linkedin",
+  "library_id": "700000022",
+  "sub_platform": "feed",
+  "advertiser": {
+    "name": "Initech Intel",
+    "platform_id": "initech-intel",
+    "kind": "page"
+  },
+  "library_url": "https://example.invalid/library/linkedin/700000022",
+  "format": "carousel",
+  "regions": [
+    "UK"
+  ],
+  "first_seen": "2026-06-17",
+  "last_seen": "2026-10-01",
+  "still_active": true,
+  "paid_by": null,
+  "flags": {
+    "thought_leader": false,
+    "partnership": false,
+    "lead_form": false
+  },
+  "variants": [
+    {
+      "body": "What 2,000 SaaS companies switched to this year.",
+      "headline": "2026 tech adoption report",
+      "description": null,
+      "cta_text": "Download",
+      "display_url": null,
+      "destination_url": "https://www.initech-intel.example/reports/adoption",
+      "primary_text_cutoff": null,
+      "assets": [
+        {
+          "kind": "carousel_card",
+          "source_url": "https://example.invalid/acme-demo/li-initech-carousel-1.jpg",
+          "position": 0,
+          "width": 1080,
+          "height": 1080,
+          "duration_s": null,
+          "transcript": null,
+          "ocr_text": "CRM moves"
+        },
+        {
+          "kind": "carousel_card",
+          "source_url": "https://example.invalid/acme-demo/li-initech-carousel-2.jpg",
+          "position": 1,
+          "width": 1080,
+          "height": 1080,
+          "duration_s": null,
+          "transcript": null,
+          "ocr_text": "Data tools"
+        },
+        {
+          "kind": "carousel_card",
+          "source_url": "https://example.invalid/acme-demo/li-initech-carousel-3.jpg",
+          "position": 2,
+          "width": 1080,
+          "height": 1080,
+          "duration_s": null,
+          "transcript": null,
+          "ocr_text": "Sales engagement"
+        }
+      ]
+    }
+  ],
+  "provenance": {
+    "source": "synthetic",
+    "adapter_version": "make_acme_ads/1",
+    "collected_at": "2026-10-01T12:00:00Z",
+    "filters": {
+      "seed": 20261001
+    }
+  }
+}

@@ -1,0 +1,55 @@
+{
+  "platform": "linkedin",
+  "library_id": "700000016",
+  "sub_platform": "feed",
+  "advertiser": {
+    "name": "Globex Leads",
+    "platform_id": "globex-leads",
+    "kind": "page"
+  },
+  "library_url": "https://example.invalid/library/linkedin/700000016",
+  "format": "image",
+  "regions": [
+    "US"
+  ],
+  "first_seen": "2025-11-08",
+  "last_seen": "2026-01-21",
+  "still_active": false,
+  "paid_by": null,
+  "flags": {
+    "thought_leader": false,
+    "partnership": false,
+    "lead_form": true
+  },
+  "variants": [
+    {
+      "body": "Get a free sample list of 25 accounts showing buying intent in your category.",
+      "headline": "Your free intent sample",
+      "description": null,
+      "cta_text": "Get sample",
+      "display_url": null,
+      "destination_url": null,
+      "primary_text_cutoff": null,
+      "assets": [
+        {
+          "kind": "image",
+          "source_url": "https://example.invalid/acme-demo/li-globex-leadgen.jpg",
+          "position": 0,
+          "width": 1200,
+          "height": 627,
+          "duration_s": null,
+          "transcript": null,
+          "ocr_text": null
+        }
+      ]
+    }
+  ],
+  "provenance": {
+    "source": "synthetic",
+    "adapter_version": "make_acme_ads/1",
+    "collected_at": "2026-10-01T12:00:00Z",
+    "filters": {
+      "seed": 20261001
+    }
+  }
+}

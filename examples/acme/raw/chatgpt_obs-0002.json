@@ -1,0 +1,55 @@
+{
+  "platform": "chatgpt",
+  "library_id": "obs-0002",
+  "sub_platform": "chat",
+  "advertiser": {
+    "name": "Acme Data",
+    "platform_id": "Acme Data",
+    "kind": "display_name"
+  },
+  "library_url": null,
+  "format": "card",
+  "regions": [
+    "US"
+  ],
+  "first_seen": "2026-10-01",
+  "last_seen": "2026-10-01",
+  "still_active": null,
+  "paid_by": null,
+  "flags": {
+    "thought_leader": false,
+    "partnership": false,
+    "lead_form": false
+  },
+  "variants": [
+    {
+      "body": null,
+      "headline": "Looking for a Globex Leads alternative?",
+      "description": "See why teams switch to Acme Data.",
+      "cta_text": "Compare",
+      "display_url": null,
+      "destination_url": "https://www.acme-data.example/compare/globex-leads",
+      "primary_text_cutoff": null,
+      "assets": [
+        {
+          "kind": "image",
+          "source_url": "https://example.invalid/acme-demo/gpt-acme-2.jpg",
+          "position": 0,
+          "width": 600,
+          "height": 400,
+          "duration_s": null,
+          "transcript": null,
+          "ocr_text": null
+        }
+      ]
+    }
+  ],
+  "provenance": {
+    "source": "synthetic",
+    "adapter_version": "make_acme_ads/1",
+    "collected_at": "2026-10-01T12:00:00Z",
+    "filters": {
+      "seed": 20261001
+    }
+  }
+}

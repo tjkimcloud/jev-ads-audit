@@ -1,0 +1,55 @@
+{
+  "platform": "linkedin",
+  "library_id": "700000021",
+  "sub_platform": "feed",
+  "advertiser": {
+    "name": "Initech Intel",
+    "platform_id": "initech-intel",
+    "kind": "page"
+  },
+  "library_url": "https://example.invalid/library/linkedin/700000021",
+  "format": "video",
+  "regions": [
+    "US"
+  ],
+  "first_seen": "2026-06-05",
+  "last_seen": "2026-10-01",
+  "still_active": true,
+  "paid_by": null,
+  "flags": {
+    "thought_leader": false,
+    "partnership": false,
+    "lead_form": false
+  },
+  "variants": [
+    {
+      "body": "Two minutes on how technographic data changes territory planning.",
+      "headline": "Plan territories with tech data",
+      "description": null,
+      "cta_text": "Watch now",
+      "display_url": null,
+      "destination_url": "https://www.initech-intel.example/webinars/territory",
+      "primary_text_cutoff": null,
+      "assets": [
+        {
+          "kind": "video",
+          "source_url": "https://example.invalid/acme-demo/li-initech-video.mp4",
+          "position": 0,
+          "width": 1920,
+          "height": 1080,
+          "duration_s": 120.0,
+          "transcript": "Territory planning usually starts with a spreadsheet and a guess. It doesn't have to.",
+          "ocr_text": null
+        }
+      ]
+    }
+  ],
+  "provenance": {
+    "source": "synthetic",
+    "adapter_version": "make_acme_ads/1",
+    "collected_at": "2026-10-01T12:00:00Z",
+    "filters": {
+      "seed": 20261001
+    }
+  }
+}

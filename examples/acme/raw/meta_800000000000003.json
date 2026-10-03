@@ -1,0 +1,76 @@
+{
+  "platform": "meta",
+  "library_id": "800000000000003",
+  "sub_platform": "feed",
+  "advertiser": {
+    "name": "Acme Data",
+    "platform_id": "100000000000001",
+    "kind": "page"
+  },
+  "library_url": "https://example.invalid/library/meta/800000000000003",
+  "format": "carousel",
+  "regions": [
+    "US",
+    "UK"
+  ],
+  "first_seen": "2025-10-18",
+  "last_seen": null,
+  "still_active": true,
+  "paid_by": null,
+  "flags": {
+    "thought_leader": false,
+    "partnership": false,
+    "lead_form": false
+  },
+  "variants": [
+    {
+      "body": "Everything your sales team needs, in one verified database.",
+      "headline": "Acme Data",
+      "description": null,
+      "cta_text": "Sign Up",
+      "display_url": null,
+      "destination_url": "https://www.acme-data.example/signup?utm_source=facebook&utm_medium=paid&fbclid=SYNTH123",
+      "primary_text_cutoff": null,
+      "assets": [
+        {
+          "kind": "carousel_card",
+          "source_url": "https://example.invalid/acme-demo/fb-acme-carousel-1.jpg",
+          "position": 0,
+          "width": 1080,
+          "height": 1080,
+          "duration_s": null,
+          "transcript": null,
+          "ocr_text": "Direct dials"
+        },
+        {
+          "kind": "carousel_card",
+          "source_url": "https://example.invalid/acme-demo/fb-acme-carousel-2.jpg",
+          "position": 1,
+          "width": 1080,
+          "height": 1080,
+          "duration_s": null,
+          "transcript": null,
+          "ocr_text": "Verified emails"
+        },
+        {
+          "kind": "carousel_card",
+          "source_url": "https://example.invalid/acme-demo/fb-acme-carousel-3.jpg",
+          "position": 2,
+          "width": 1080,
+          "height": 1080,
+          "duration_s": null,
+          "transcript": null,
+          "ocr_text": "Org charts"
+        }
+      ]
+    }
+  ],
+  "provenance": {
+    "source": "synthetic",
+    "adapter_version": "make_acme_ads/1",
+    "collected_at": "2026-10-01T12:00:00Z",
+    "filters": {
+      "seed": 20261001
+    }
+  }
+}

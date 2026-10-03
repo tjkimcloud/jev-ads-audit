@@ -1,0 +1,55 @@
+{
+  "platform": "linkedin",
+  "library_id": "700000018",
+  "sub_platform": "feed",
+  "advertiser": {
+    "name": "Globex Leads",
+    "platform_id": "globex-leads-ai",
+    "kind": "showcase"
+  },
+  "library_url": "https://example.invalid/library/linkedin/700000018",
+  "format": "spotlight",
+  "regions": [
+    "UK"
+  ],
+  "first_seen": "2025-12-12",
+  "last_seen": "2026-10-01",
+  "still_active": true,
+  "paid_by": null,
+  "flags": {
+    "thought_leader": false,
+    "partnership": false,
+    "lead_form": false
+  },
+  "variants": [
+    {
+      "body": null,
+      "headline": "Prospect smarter",
+      "description": "Personalized research on every account, in seconds.",
+      "cta_text": "Learn more",
+      "display_url": null,
+      "destination_url": "https://globex-leads.example/ai/research",
+      "primary_text_cutoff": null,
+      "assets": [
+        {
+          "kind": "image",
+          "source_url": "https://example.invalid/acme-demo/li-globex-ai-spotlight.jpg",
+          "position": 0,
+          "width": 100,
+          "height": 100,
+          "duration_s": null,
+          "transcript": null,
+          "ocr_text": null
+        }
+      ]
+    }
+  ],
+  "provenance": {
+    "source": "synthetic",
+    "adapter_version": "make_acme_ads/1",
+    "collected_at": "2026-10-01T12:00:00Z",
+    "filters": {
+      "seed": 20261001
+    }
+  }
+}

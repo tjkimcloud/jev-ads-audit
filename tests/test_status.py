@@ -38,7 +38,8 @@ def test_id_verification_covers_every_brand_and_channel(ws_conn):
     assert set(report.id_verification) == {"Acme Data", "Globex Leads", "Initech Intel"}
     for per_channel in report.id_verification.values():
         assert set(per_channel) == {"linkedin", "meta", "google", "chatgpt"}
-    assert report.id_verification["Initech Intel"]["chatgpt"] == "none"
+    assert report.id_verification["Initech Intel"]["meta"] == "none"
+    assert report.id_verification["Initech Intel"]["chatgpt"] == "0/1 verified"
 
 
 def test_runs_and_failures_show_up(ws_conn):

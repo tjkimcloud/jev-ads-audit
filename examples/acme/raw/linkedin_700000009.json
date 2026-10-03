@@ -1,0 +1,55 @@
+{
+  "platform": "linkedin",
+  "library_id": "700000009",
+  "sub_platform": "feed",
+  "advertiser": {
+    "name": "Acme Data",
+    "platform_id": "acme-data",
+    "kind": "page"
+  },
+  "library_url": "https://example.invalid/library/linkedin/700000009",
+  "format": "event",
+  "regions": [
+    "UK"
+  ],
+  "first_seen": "2026-09-14",
+  "last_seen": "2026-09-28",
+  "still_active": false,
+  "paid_by": null,
+  "flags": {
+    "thought_leader": false,
+    "partnership": false,
+    "lead_form": false
+  },
+  "variants": [
+    {
+      "body": "Join our live session: building a pipeline forecast you can trust, with verified data.",
+      "headline": "Live: Pipeline you can trust",
+      "description": null,
+      "cta_text": "Register",
+      "display_url": null,
+      "destination_url": "https://www.acme-data.example/events/pipeline-live",
+      "primary_text_cutoff": null,
+      "assets": [
+        {
+          "kind": "image",
+          "source_url": "https://example.invalid/acme-demo/li-acme-event.jpg",
+          "position": 0,
+          "width": 1200,
+          "height": 627,
+          "duration_s": null,
+          "transcript": null,
+          "ocr_text": null
+        }
+      ]
+    }
+  ],
+  "provenance": {
+    "source": "synthetic",
+    "adapter_version": "make_acme_ads/1",
+    "collected_at": "2026-10-01T12:00:00Z",
+    "filters": {
+      "seed": 20261001
+    }
+  }
+}

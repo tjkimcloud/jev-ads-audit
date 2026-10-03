@@ -1,0 +1,55 @@
+{
+  "platform": "meta",
+  "library_id": "800000000000007",
+  "sub_platform": "feed",
+  "advertiser": {
+    "name": "Globex Leads",
+    "platform_id": "100000000000002",
+    "kind": "page"
+  },
+  "library_url": "https://example.invalid/library/meta/800000000000007",
+  "format": "image",
+  "regions": [
+    "UK"
+  ],
+  "first_seen": "2026-06-26",
+  "last_seen": null,
+  "still_active": true,
+  "paid_by": null,
+  "flags": {
+    "thought_leader": false,
+    "partnership": false,
+    "lead_form": false
+  },
+  "variants": [
+    {
+      "body": "Is your sales team calling the right companies this week?",
+      "headline": "Find in-market buyers",
+      "description": null,
+      "cta_text": "Learn More",
+      "display_url": null,
+      "destination_url": "https://globex-leads.example/intent?utm_source=facebook&utm_medium=paid&fbclid=SYNTH123",
+      "primary_text_cutoff": null,
+      "assets": [
+        {
+          "kind": "image",
+          "source_url": "https://example.invalid/acme-demo/fb-globex-1.jpg",
+          "position": 0,
+          "width": 1080,
+          "height": 1080,
+          "duration_s": null,
+          "transcript": null,
+          "ocr_text": null
+        }
+      ]
+    }
+  ],
+  "provenance": {
+    "source": "synthetic",
+    "adapter_version": "make_acme_ads/1",
+    "collected_at": "2026-10-01T12:00:00Z",
+    "filters": {
+      "seed": 20261001
+    }
+  }
+}

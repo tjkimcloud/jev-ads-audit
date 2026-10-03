@@ -1,0 +1,55 @@
+{
+  "platform": "chatgpt",
+  "library_id": "obs-0003",
+  "sub_platform": "chat",
+  "advertiser": {
+    "name": "Globex Leads",
+    "platform_id": "Globex Leads",
+    "kind": "display_name"
+  },
+  "library_url": null,
+  "format": "card",
+  "regions": [
+    "UK"
+  ],
+  "first_seen": "2026-10-01",
+  "last_seen": "2026-10-01",
+  "still_active": null,
+  "paid_by": null,
+  "flags": {
+    "thought_leader": false,
+    "partnership": false,
+    "lead_form": false
+  },
+  "variants": [
+    {
+      "body": null,
+      "headline": "Globex Leads: find in-market buyers",
+      "description": "Intent signals and contact data in one place.",
+      "cta_text": "Try free",
+      "display_url": null,
+      "destination_url": "https://globex-leads.example/?ref=chatgpt",
+      "primary_text_cutoff": null,
+      "assets": [
+        {
+          "kind": "image",
+          "source_url": "https://example.invalid/acme-demo/gpt-globex-1.jpg",
+          "position": 0,
+          "width": 600,
+          "height": 400,
+          "duration_s": null,
+          "transcript": null,
+          "ocr_text": "Find buyers first"
+        }
+      ]
+    }
+  ],
+  "provenance": {
+    "source": "synthetic",
+    "adapter_version": "make_acme_ads/1",
+    "collected_at": "2026-10-01T12:00:00Z",
+    "filters": {
+      "seed": 20261001
+    }
+  }
+}

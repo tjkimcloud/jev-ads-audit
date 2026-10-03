@@ -1,0 +1,55 @@
+{
+  "platform": "linkedin",
+  "library_id": "700000020",
+  "sub_platform": "feed",
+  "advertiser": {
+    "name": "Initech Intel",
+    "platform_id": "initech-intel",
+    "kind": "page"
+  },
+  "library_url": "https://example.invalid/library/linkedin/700000020",
+  "format": "image",
+  "regions": [
+    "UK"
+  ],
+  "first_seen": "2026-01-28",
+  "last_seen": "2026-04-08",
+  "still_active": false,
+  "paid_by": null,
+  "flags": {
+    "thought_leader": false,
+    "partnership": false,
+    "lead_form": false
+  },
+  "variants": [
+    {
+      "body": "Stop guessing which accounts fit. Initech Intel scores your whole market in a day.",
+      "headline": "Fit scores for every account",
+      "description": null,
+      "cta_text": "Book a demo",
+      "display_url": null,
+      "destination_url": "https://www.initech-intel.example/scoring",
+      "primary_text_cutoff": null,
+      "assets": [
+        {
+          "kind": "image",
+          "source_url": "https://example.invalid/acme-demo/li-initech-2.jpg",
+          "position": 0,
+          "width": 1200,
+          "height": 627,
+          "duration_s": null,
+          "transcript": null,
+          "ocr_text": null
+        }
+      ]
+    }
+  ],
+  "provenance": {
+    "source": "synthetic",
+    "adapter_version": "make_acme_ads/1",
+    "collected_at": "2026-10-01T12:00:00Z",
+    "filters": {
+      "seed": 20261001
+    }
+  }
+}

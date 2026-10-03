@@ -11,6 +11,7 @@ brands:
       linkedin: [{id: "acme-data", kind: page, verified: true}]
       meta: [{id: "100000000000001", kind: page, verified: true}]
       google: [{id: "AR00000000000000000001", kind: legal_entity, verified: true}]
+      chatgpt: [{id: "Acme Data", kind: display_name, verified: true}]
   - name: Globex Leads
     role: competitor
     ids:
@@ -18,11 +19,13 @@ brands:
         - {id: "globex-leads", kind: page, verified: true}
         - {id: "globex-leads-ai", kind: showcase, verified: false}
       meta: [{id: "100000000000002", kind: page, verified: false}]
+      chatgpt: [{id: "Globex Leads", kind: display_name, verified: true}]
   - name: Initech Intel
     role: competitor
     ids:
       linkedin: [{id: "initech-intel", kind: page, verified: false}]
       google: [{id: "AR00000000000000000003", kind: legal_entity, verified: true}]
+      chatgpt: [{id: "Initech Intel", kind: display_name, verified: false}]
 channels: [linkedin, meta, google, chatgpt]
 regions: [US, UK]
 sampling:
