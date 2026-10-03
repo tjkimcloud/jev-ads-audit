@@ -106,3 +106,22 @@ def test_too_deep_entry_reads_as_miss(tmp_path, monkeypatch):
 
     monkeypatch.setattr(json, "loads", too_deep)
     assert cache.get(key) is None
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        pytest.param("1" * 5000, id="int-over-digit-limit"),
+        pytest.param(b"\xff\xfe{", id="not-utf8"),
+    ],
+)
+def test_undecodable_entry_reads_as_miss(tmp_path, content):
+    cache = DiskCache(tmp_path, "jev")
+    key = cache_key("x")
+    cache.put(key, [1])
+    path = tmp_path / "jev" / key[:2] / f"{key}.json"
+    if isinstance(content, bytes):
+        path.write_bytes(content)
+    else:
+        path.write_text(content)
+    assert cache.get(key) is None

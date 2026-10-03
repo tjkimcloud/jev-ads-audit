@@ -1,5 +1,7 @@
 import json
 import threading
+import traceback
+import urllib.parse
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -824,3 +826,87 @@ def test_bad_question_id_message_names_the_type_not_the_value():
         client.validate_questions({("sensitive-value",): Q})
     assert "tuple" in str(info.value)
     assert "sensitive-value" not in str(info.value)
+
+
+# --- Regression tests: the key is wrapped before any check can raise ----------
+
+
+def _assert_no_key_in_captured_locals(err):
+    summary = traceback.TracebackException(type(err), err, err.__traceback__, capture_locals=True)
+    client_frames = [f for f in summary.stack if f.filename == client.__file__]
+    assert client_frames, "expected at least one client frame in the traceback"
+    for frame in client_frames:
+        for name, value_repr in (frame.locals or {}).items():
+            for fragment in (SECRET, "test-fake", "not-real", "real-0123"):
+                assert fragment not in value_repr, f"{frame.name}.{name} exposes the key"
+
+
+EARLY_ERRORS = [
+    pytest.param({"max_retries": 0}, NOUL_Q, "typesafe", ValueError, id="bad-max-retries"),
+    pytest.param({"timeout": -1}, NOUL_Q, "typesafe", ValueError, id="bad-timeout"),
+    pytest.param({}, {"q": {"type": "guess"}}, "typesafe", client.JevValidationError, id="bad-questions"),
+    pytest.param({}, NOUL_Q, "acme", client.JevFatalError, id="unknown-provider"),
+]
+
+
+@pytest.mark.parametrize("extra, questions, provider, expected", EARLY_ERRORS)
+def test_early_errors_in_call_jev_never_capture_the_key(extra, questions, provider, expected):
+    with patch(POST) as post:
+        with pytest.raises(expected) as info:
+            client.call_jev("x", questions, provider=provider, api_key=SECRET, **extra)
+    post.assert_not_called()
+    _assert_no_key_in_captured_locals(info.value)
+
+
+@pytest.mark.parametrize("extra, questions, provider, expected", EARLY_ERRORS)
+def test_early_errors_in_cached_call_never_capture_the_key(extra, questions, provider, expected, tmp_path):
+    with patch(POST) as post:
+        with pytest.raises(expected) as info:
+            client.cached_call(
+                DiskCache(tmp_path, "jev"), "x", questions, provider=provider, api_key=SECRET, **extra
+            )
+    post.assert_not_called()
+    _assert_no_key_in_captured_locals(info.value)
+
+
+def test_env_key_is_used_when_no_key_is_passed(monkeypatch):
+    monkeypatch.setenv("TYPESAFE_API_KEY", SECRET)
+    with patch(POST, return_value=_resp(200, _ok())) as post:
+        client.call_jev("x", NOUL_Q, provider="typesafe", api_key="")
+    assert post.call_args.kwargs["headers"]["Authorization"] == f"Bearer {SECRET}"
+
+
+# --- Regression tests: more echoed forms of the key are redacted ----------------
+
+ODD_KEY = "test-fake+key/not=real'0123"
+
+
+@pytest.mark.parametrize(
+    "echo",
+    [
+        pytest.param(ODD_KEY, id="raw"),
+        pytest.param(urllib.parse.quote(ODD_KEY, safe=""), id="url-quoted"),
+        pytest.param(urllib.parse.quote_plus(ODD_KEY), id="quote-plus"),
+        pytest.param(ODD_KEY.replace("\\", "\\\\").replace("'", "\\'"), id="single-quote-escaped"),
+        pytest.param(json.dumps(ODD_KEY)[1:-1].replace("/", "\\/"), id="json-slash-escaped"),
+    ],
+)
+def test_encoded_echoes_of_the_key_are_redacted(echo):
+    body = _resp(400, None)
+    body.json.side_effect = ValueError("not json")
+    body.text = f"rejected credential {echo} for this route"
+    with patch(POST, return_value=body):
+        with pytest.raises(client.JevFatalError) as info:
+            client.call_jev("x", NOUL_Q, provider="typesafe", api_key=ODD_KEY)
+    assert echo not in str(info.value)
+    assert "[redacted]" in str(info.value)
+
+
+# --- Regression tests: timeout overflow ------------------------------------------
+
+
+def test_huge_int_timeout_is_a_value_error():
+    with patch(POST) as post:
+        with pytest.raises(ValueError, match="timeout"):
+            client.call_jev("x", NOUL_Q, provider="typesafe", api_key="k", timeout=10**400)
+    post.assert_not_called()

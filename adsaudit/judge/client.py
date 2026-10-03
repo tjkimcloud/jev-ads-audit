@@ -16,7 +16,9 @@ Adapted from jev-site-auditor's jev_client.py. What changed for this project:
   - The API key must be printable ASCII with no whitespace, checked before any request. It is
     held in a _Secret wrapper (repr "***") and only revealed inside the helper that builds the
     request header, so it never sits in call_jev's frame locals or shows in a traceback. Every
-    error message is redacted of the key (raw and JSON-escaped forms) before it is truncated.
+    error message is redacted of the key (raw, JSON-, repr- and URL-encoded forms) before it is
+    truncated. While sending, requests itself holds the header in its own frames and objects; that
+    is outside this module's control and accepted.
   - cached_call puts the call behind a content-addressed disk cache (see adsaudit.cache).
   - Error messages quoting a response body are truncated to 500 characters.
 
@@ -29,8 +31,8 @@ Exceptions, i.e. what a batch runner catches. Everything derives from JevAPIErro
     (other non-retryable HTTP statuses, e.g. 400/404, raise JevFatalError itself)
   JevTransientError: this item failed after all retries (network error, 429/5xx/529, or a
     malformed 200). Safe to record the failure and continue with the next item.
-Bad arguments (max_retries not an int >= 1, provider not a str or None) raise ValueError,
-a programming error. An unknown provider name is a JevFatalError.
+Bad arguments (max_retries not an int >= 1, timeout not a positive finite number, provider not
+a str or None) raise ValueError, a programming error. An unknown provider name is a JevFatalError.
 
 TypeSafe:   POST https://api.typesafe.ai/v1/systemone
 OpenRouter: POST https://openrouter.ai/api/alpha/decisions (the chat endpoint rejects this model)
@@ -43,6 +45,7 @@ import math
 import os
 import random
 import time
+import urllib.parse
 import warnings
 from collections.abc import Callable
 from dataclasses import asdict, dataclass, replace
@@ -129,13 +132,6 @@ class _Secret:
     def __init__(self, value: str):
         self._value = value
 
-    @classmethod
-    def resolve(cls, api_key: Any, env_var: str) -> _Secret:
-        """The explicit key (str or _Secret) if non-empty, else the env var's, else an empty secret."""
-        if isinstance(api_key, cls):
-            api_key = api_key._value
-        return cls(api_key or os.environ.get(env_var) or "")
-
     def __repr__(self) -> str:
         return "***"
 
@@ -153,7 +149,7 @@ class _Secret:
         return isinstance(value, str) and value.isascii() and all(0x21 <= ord(c) <= 0x7E for c in value)
 
     def redact(self, text: str) -> str:
-        """text with the key removed, in raw, JSON-escaped and repr-escaped forms (longest first).
+        """text with the key removed in raw, JSON-, repr- and URL-encoded forms (longest first).
 
         Redacts every occurrence, so a very short key also blanks matching text; real keys are long.
         """
@@ -162,7 +158,15 @@ class _Secret:
             return text
         # A sent key is printable ASCII, so JSON only escapes \ and " (and some servers escape /).
         json_form = value.replace("\\", "\\\\").replace('"', '\\"')
-        forms = {value, json_form, json_form.replace("/", "\\/"), repr(value)[1:-1]}
+        forms = {
+            value,
+            json_form,
+            json_form.replace("/", "\\/"),
+            repr(value)[1:-1],
+            value.replace("\\", "\\\\").replace("'", "\\'"),
+            urllib.parse.quote(value, safe=""),
+            urllib.parse.quote_plus(value),
+        }
         for form in sorted(forms, key=len, reverse=True):
             text = text.replace(form, "[redacted]")
         return text
@@ -303,13 +307,15 @@ def _clean(secret: _Secret, text: Any) -> str:
 
 
 def _check_timeout(timeout: Any) -> None:
-    if (
-        isinstance(timeout, bool)
-        or not isinstance(timeout, (int, float))
-        or not math.isfinite(timeout)
-        or timeout <= 0
-    ):
-        raise ValueError(f"timeout must be a positive finite number of seconds, got {timeout!r}")
+    message = f"timeout must be a positive finite number of seconds, got {_truncate(repr(timeout), 60)}"
+    if isinstance(timeout, bool) or not isinstance(timeout, (int, float)):
+        raise ValueError(message)
+    try:
+        finite = math.isfinite(timeout)
+    except OverflowError:  # an int too large to convert to float
+        finite = False
+    if not finite or timeout <= 0:
+        raise ValueError(message)
 
 
 def call_jev(
@@ -327,14 +333,17 @@ def call_jev(
     max_retries is the total number of attempts (>= 1), not the number of retries after the first.
     timeout is seconds per request, a positive finite number.
     """
+    # Wrap the key before anything can raise, so no traceback frame of this module holds it raw.
+    secret = api_key if isinstance(api_key, _Secret) else _Secret(api_key or "")
+    api_key = None
     if isinstance(max_retries, bool) or not isinstance(max_retries, int) or max_retries < 1:
         raise ValueError(f"max_retries must be an int of at least 1, got {max_retries!r}")
     _check_timeout(timeout)
     validate_questions(questions)
     name = resolve_provider(provider)
     cfg = PROVIDERS[name]
-    secret = _Secret.resolve(api_key, cfg["env_var"])
-    api_key = None  # from here on only the _Secret holds the key, so frame locals never show it
+    if not secret:
+        secret = _Secret(os.environ.get(cfg["env_var"]) or "")
     if not secret:
         raise JevAuthError("No Jev API key found. Set TYPESAFE_API_KEY or OPENROUTER_API_KEY in .env")
     if not secret.is_header_safe():
@@ -429,11 +438,11 @@ def cached_call(
     An entry that no longer passes the model, token and answer checks is a miss and is overwritten.
     If the cache write fails, a RuntimeWarning is issued and the paid result is still returned.
     """
+    # Wrap before anything can raise, so this frame's kwargs never hold the raw key.
+    if "api_key" in kwargs and not isinstance(kwargs["api_key"], _Secret):
+        kwargs["api_key"] = _Secret(kwargs["api_key"] or "")
     validate_questions(questions)
     name = resolve_provider(provider)
-    if kwargs.get("api_key") is not None:
-        # Wrap before anything else so this frame's kwargs never hold the raw key.
-        kwargs["api_key"] = _Secret.resolve(kwargs["api_key"], PROVIDERS[name]["env_var"])
     try:
         key = cache_key("jev", CACHE_SCHEMA, PROVIDERS[name]["model"], state, questions)
     except ValueError as exc:

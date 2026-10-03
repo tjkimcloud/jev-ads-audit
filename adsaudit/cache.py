@@ -46,7 +46,8 @@ class DiskCache:
             return None
         try:
             return json.loads(path.read_text(encoding="utf-8"))
-        except (json.JSONDecodeError, UnicodeDecodeError, RecursionError, OSError):
+        except (ValueError, RecursionError, OSError):
+            # ValueError covers bad JSON, bad UTF-8 and ints over Python's digit limit.
             return None
 
     def put(self, key: str, value: Any) -> None:
