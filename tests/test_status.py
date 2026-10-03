@@ -23,7 +23,7 @@ def test_fresh_workspace_status(ws_conn):
     ws, conn = ws_conn
     report = build_status(ws, conn)
     assert report.workspace == "acme-demo"
-    assert report.schema_version == "0001_init"
+    assert report.schema_version == "0002_ads"
     assert report.runs == []
     assert report.failures == {}
     assert report.costs == {}
