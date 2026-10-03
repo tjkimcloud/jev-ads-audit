@@ -1,0 +1,207 @@
+import hashlib
+import json
+import shutil
+from pathlib import Path
+
+import pytest
+
+from adsaudit.config.loader import load_workspace
+from adsaudit.db.connection import database
+from adsaudit.ops.manifest import start_run
+from adsaudit.stages.normalize import NormalizeReport, normalize
+
+ACME = Path(__file__).resolve().parent.parent / "examples" / "acme"
+
+
+@pytest.fixture
+def setup(tmp_path):
+    root = tmp_path / "acme"
+    root.mkdir()
+    shutil.copy(ACME / "workspace.yaml", root / "workspace.yaml")
+    raw = tmp_path / "incoming"
+    shutil.copytree(ACME / "raw", raw)
+    ws = load_workspace(root)
+    with database(root / "audit.db") as conn:
+        yield ws, root, raw, conn
+
+
+def _count(conn, table):
+    return conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
+
+
+def _expected_totals(raw: Path):
+    ads = [json.loads(p.read_text()) for p in sorted(raw.glob("*.json"))]
+    variants = sum(len(a["variants"]) for a in ads)
+    assets = sum(len(v["assets"]) for a in ads for v in a["variants"])
+    advertisers = {(a["platform"], a["advertiser"]["platform_id"]) for a in ads}
+    return len(ads), variants, assets, len(advertisers)
+
+
+def _run(conn, ws, raw, root) -> tuple[str, NormalizeReport]:
+    run_id = start_run(conn, ws.name, "competitor", {"stages": ["normalize"]})
+    return run_id, normalize(conn, ws, raw, run_id, ws_root=root)
+
+
+def test_acme_raw_counts(setup):
+    ws, root, raw, conn = setup
+    n_ads, n_variants, n_assets, n_advertisers = _expected_totals(raw)
+    _, report = _run(conn, ws, raw, root)
+    assert (report.files, report.read, report.inserted, report.updated, report.invalid, report.skipped_unverified) == (
+        n_ads, n_ads, n_ads, 0, 0, 0
+    )
+    assert _count(conn, "ads") == n_ads
+    assert _count(conn, "variants") == n_variants
+    assert _count(conn, "assets") == n_assets
+    assert _count(conn, "advertisers") == n_advertisers
+    assert _count(conn, "failures") == 0
+    # Unverified workspace IDs are stored but flagged.
+    assert "linkedin:globex-leads-ai" in report.unverified
+    assert "meta:100000000000002" in report.unverified
+    assert "linkedin:acme-data" not in report.unverified
+
+
+def test_stored_values(setup):
+    ws, root, raw, conn = setup
+    run_id, _ = _run(conn, ws, raw, root)
+    ad = conn.execute("SELECT * FROM ads WHERE record_id = 'linkedin:700000001'").fetchone()
+    assert ad["brand"] == "Acme Data" and ad["is_subject_brand"] == 1
+    assert ad["first_observed_run"] == run_id == ad["last_observed_run"]
+    assert json.loads(ad["regions"]) == ["US"]
+    assert ad["language"] is None
+    v = conn.execute("SELECT * FROM variants WHERE variant_id = 'linkedin:700000001#v0'").fetchone()
+    assert v["destination_url_raw"].startswith("https://www.acme-data.example/pricing/?utm_source")
+    assert v["destination_url_clean"] == "https://www.acme-data.example/pricing"
+    assert v["primary_text_cutoff"] == 150
+    a = conn.execute("SELECT * FROM assets WHERE asset_id = 'linkedin:700000001#v0/a0'").fetchone()
+    assert a["kind"] == "image" and a["width"] == 1200 and a["aspect_ratio"] == pytest.approx(1200 / 627, abs=1e-3)
+    assert a["path"] is None and a["sha256"] is None  # media columns wait for downloads
+    competitor = conn.execute("SELECT brand, is_subject_brand FROM ads WHERE advertiser_platform_id = 'globex-leads-ai'").fetchone()
+    assert tuple(competitor) == ("Globex Leads", 0)
+    adv = conn.execute("SELECT * FROM advertisers WHERE platform = 'meta' AND platform_id = '100000000000002'").fetchone()
+    assert adv["brand"] == "Globex Leads" and adv["verified"] == 0 and adv["kind"] == "page"
+
+
+def test_raw_copied_and_hashed(setup):
+    ws, root, raw, conn = setup
+    run_id, _ = _run(conn, ws, raw, root)
+    rows = conn.execute("SELECT record_id, raw_path, raw_sha256 FROM ads").fetchall()
+    for r in rows:
+        copied = root / r["raw_path"]
+        assert copied.parent == root / "raw" / run_id
+        assert hashlib.sha256(copied.read_bytes()).hexdigest() == r["raw_sha256"]
+        assert copied.read_bytes() == (raw / copied.name).read_bytes()
+
+
+def test_rerun_is_idempotent_and_updates_sightings(setup):
+    ws, root, raw, conn = setup
+    run1, _ = _run(conn, ws, raw, root)
+    before = {t: _count(conn, t) for t in ("ads", "variants", "assets", "advertisers")}
+
+    path = raw / "linkedin_700000001.json"
+    data = json.loads(path.read_text())
+    original_first = data["first_seen"]
+    data["first_seen"] = "2026-09-30"  # later than before: must not move first_seen forward
+    data["last_seen"] = "2026-10-08"
+    data["still_active"] = False
+    path.write_text(json.dumps(data))
+
+    run2, report = _run(conn, ws, raw, root)
+    assert (report.inserted, report.updated) == (0, before["ads"])
+    assert {t: _count(conn, t) for t in before} == before
+    ad = conn.execute("SELECT * FROM ads WHERE record_id = 'linkedin:700000001'").fetchone()
+    assert ad["first_seen"] == original_first
+    assert ad["last_seen"] == "2026-10-08"
+    assert ad["still_active"] == 0
+    assert ad["first_observed_run"] == run1 and ad["last_observed_run"] == run2
+    assert ad["raw_path"] == f"raw/{run2}/linkedin_700000001.json"
+
+
+def test_last_seen_never_moves_backwards(setup):
+    ws, root, raw, conn = setup
+    _run(conn, ws, raw, root)
+    path = raw / "linkedin_700000001.json"
+    data = json.loads(path.read_text())
+    data["last_seen"] = "2025-01-01"
+    path.write_text(json.dumps(data))
+    _run(conn, ws, raw, root)
+    assert conn.execute("SELECT last_seen FROM ads WHERE record_id='linkedin:700000001'").fetchone()[0] == "2026-10-01"
+
+
+def test_media_columns_survive_a_rerun(setup):
+    ws, root, raw, conn = setup
+    _run(conn, ws, raw, root)
+    conn.execute("UPDATE assets SET path = 'media/x.jpg', sha256 = 'abc' WHERE asset_id = 'linkedin:700000001#v0/a0'")
+    _run(conn, ws, raw, root)
+    row = conn.execute("SELECT path, sha256 FROM assets WHERE asset_id = 'linkedin:700000001#v0/a0'").fetchone()
+    assert tuple(row) == ("media/x.jpg", "abc")
+
+
+def test_invalid_file_records_failure_and_others_are_stored(setup):
+    ws, root, raw, conn = setup
+    bad = json.loads((raw / "linkedin_700000001.json").read_text())
+    bad["library_id"] = "999"
+    bad["variants"][0]["body"] = "SECRET-AD-COPY\x00"
+    bad["surprise"] = "SECRET-EXTRA"
+    (raw / "zz_bad.json").write_text(json.dumps(bad))
+    (raw / "zz_broken.json").write_text("{not json")
+    n_ads = len(list((ACME / "raw").glob("*.json")))
+
+    run_id, report = _run(conn, ws, raw, root)
+    assert report.invalid == 2
+    assert report.inserted == n_ads
+    rows = conn.execute("SELECT * FROM failures WHERE run_id = ? ORDER BY record", (run_id,)).fetchall()
+    assert [(r["stage"], r["record"], r["outcome"]) for r in rows] == [
+        ("normalize", "zz_bad.json", "skipped"), ("normalize", "zz_broken.json", "skipped"),
+    ]
+    assert "variants.0.body" in rows[0]["error"]
+    assert "surprise" in rows[0]["error"]  # the location (a key) is named...
+    assert "SECRET" not in rows[0]["error"]  # ...values never are
+    assert conn.execute("SELECT COUNT(*) FROM ads WHERE record_id = 'linkedin:999'").fetchone()[0] == 0
+
+
+def test_list_file_is_accepted(setup):
+    ws, root, raw, conn = setup
+    a = json.loads((raw / "linkedin_700000001.json").read_text())
+    b = json.loads((raw / "linkedin_700000002.json").read_text())
+    for p in raw.glob("*.json"):
+        p.unlink()
+    (raw / "batch.json").write_text(json.dumps([a, b]))
+    _, report = _run(conn, ws, raw, root)
+    assert (report.files, report.read, report.inserted) == (1, 2, 2)
+
+
+def test_unknown_advertiser_is_skipped_and_logged(setup):
+    ws, root, raw, conn = setup
+    stray = json.loads((raw / "linkedin_700000001.json").read_text())
+    stray["library_id"] = "555"
+    stray["advertiser"] = {"name": "Initech Intel", "platform_id": "initech-intel-unlisted", "kind": "page"}
+    (raw / "zz_stray.json").write_text(json.dumps(stray))
+    run_id, report = _run(conn, ws, raw, root)
+    assert report.skipped_unverified == 1
+    assert conn.execute("SELECT COUNT(*) FROM ads WHERE record_id = 'linkedin:555'").fetchone()[0] == 0
+    assert conn.execute(
+        "SELECT COUNT(*) FROM advertisers WHERE platform_id = 'initech-intel-unlisted'"
+    ).fetchone()[0] == 0
+    f = conn.execute("SELECT record, outcome, error FROM failures WHERE run_id = ?", (run_id,)).fetchone()
+    assert f["record"] == "linkedin:555" and f["outcome"] == "skipped"
+    assert "not in the workspace" in f["error"]
+
+
+def test_id_on_another_channel_does_not_resolve(setup):
+    ws, root, raw, conn = setup
+    for p in raw.glob("*.json"):
+        p.unlink()
+    ad = json.loads((ACME / "raw" / "meta_800000000000001.json").read_text())
+    ad["advertiser"]["platform_id"] = "acme-data"  # a LinkedIn ID used on Meta
+    (raw / "x.json").write_text(json.dumps(ad))
+    _, report = _run(conn, ws, raw, root)
+    assert report.skipped_unverified == 1 and report.inserted == 0
+
+
+def test_missing_raw_dir_is_a_user_error(setup, tmp_path):
+    from adsaudit.errors import UserError
+
+    ws, root, _, conn = setup
+    run_id = start_run(conn, ws.name, "competitor", {})
+    with pytest.raises(UserError):
+        normalize(conn, ws, tmp_path / "nope", run_id, ws_root=root)

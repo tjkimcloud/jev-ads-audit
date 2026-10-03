@@ -25,6 +25,11 @@ class WorkspacePaths:
     def cache(self) -> Path:
         return self.root / "cache"
 
+    @property
+    def raw(self) -> Path:
+        """Immutable copies of the raw records each run normalized, under raw/<run_id>/."""
+        return self.root / "raw"
+
 
 def resolve_workspace(arg: str | None) -> WorkspacePaths:
     value = arg or os.environ.get("ADSAUDIT_WORKSPACE")
