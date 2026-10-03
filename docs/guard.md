@@ -8,7 +8,7 @@ Real client data lives in the gitignored `workspaces/` directory and never belon
 | commit-msg | `private_guard.py --message` |
 | pre-push | gitleaks on full history plus pushed commits, including merge diffs (any gitleaks or git error refuses the push), then `private_guard.py --pre-push` |
 
-CI should run `private_guard.py --all` and `--history` with `ADSAUDIT_REQUIRE_BLOCKLIST=1`.
+CI runs `--all` and `--history`; the blocklist is required on pushes to main, PRs from forks run with a warning. `--history` scans every branch, so a PR can fail on content elsewhere (fail-closed by design).
 
 ## Guard behaviour
 

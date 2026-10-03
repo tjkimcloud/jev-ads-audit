@@ -1,0 +1,53 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+  pull-requests: read # gitleaks-action lists PR commits
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+          fetch-depth: 0 # the history scan needs every commit
+
+      - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
+
+      - run: uv sync --locked
+
+      - run: uv run pytest -q
+
+      - name: Private-data guard
+        env:
+          BLOCKLIST_SECRET: ${{ secrets.ADSAUDIT_BLOCKLIST }}
+          # Pushes must have the blocklist. Pull requests from forks can't read secrets.
+          ADSAUDIT_REQUIRE_BLOCKLIST: ${{ github.event_name == 'push' && '1' || '0' }}
+        run: |
+          # Only create the file when the secret has content: a set-but-missing
+          # ADSAUDIT_BLOCKLIST path is an error, an unset one is a warning.
+          if [ -n "$BLOCKLIST_SECRET" ]; then
+            printf '%s\n' "$BLOCKLIST_SECRET" > "$RUNNER_TEMP/blocklist.txt"
+            export ADSAUDIT_BLOCKLIST="$RUNNER_TEMP/blocklist.txt"
+          else
+            echo "::warning::ADSAUDIT_BLOCKLIST secret not available; private terms are not checked (paths, file types and sizes still are)."
+          fi
+          python3 scripts/private_guard.py --all
+          python3 scripts/private_guard.py --history
+
+      # Org-owned repos also need a GITLEAKS_LICENSE secret (env GITLEAKS_LICENSE).
+      - uses: gitleaks/gitleaks-action@ff98106e4c7b2bc287b24eaf42907196329070c7 # v2.3.9
+        env:
+          GITLEAKS_ENABLE_COMMENTS: false
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
