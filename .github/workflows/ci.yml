@@ -7,18 +7,25 @@ on:
 
 permissions:
   contents: read
+  pull-requests: read # gitleaks-action lists PR commits
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   test:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
+          persist-credentials: false
           fetch-depth: 0 # the history scan needs every commit
 
-      - uses: astral-sh/setup-uv@v5
+      - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
 
-      - run: uv sync
+      - run: uv sync --locked
 
       - run: uv run pytest -q
 
@@ -39,6 +46,8 @@ jobs:
           python3 scripts/private_guard.py --all
           python3 scripts/private_guard.py --history
 
-      - uses: gitleaks/gitleaks-action@v2
+      # Org-owned repos also need a GITLEAKS_LICENSE secret (env GITLEAKS_LICENSE).
+      - uses: gitleaks/gitleaks-action@ff98106e4c7b2bc287b24eaf42907196329070c7 # v2.3.9
         env:
+          GITLEAKS_ENABLE_COMMENTS: false
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

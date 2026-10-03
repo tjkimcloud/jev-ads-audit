@@ -2,6 +2,8 @@
 
 ## Setup
 
+Requires uv and gitleaks (`brew install gitleaks`, or see the gitleaks docs for Linux/Windows); the commit hooks refuse to run without gitleaks.
+
 ```bash
 uv sync
 sh scripts/install-hooks.sh   # secret scan + private-data guard on commit and push

@@ -6,11 +6,13 @@ adsaudit collects public ads from LinkedIn, Meta, Google and ChatGPT, describes 
 
 ## Quickstart (no keys needed)
 
+Requires uv and gitleaks (`brew install gitleaks`, or see the gitleaks docs for Linux/Windows); the commit hooks refuse to run without gitleaks.
+
 ```bash
-git clone <this repo> && cd jev-ads-audit
+git clone <this repo> && cd <repo>
 uv sync
 sh scripts/install-hooks.sh          # secret scan + private-data guard on every commit and push
-cp -r examples/acme workspaces/acme  # work on a copy; examples/ stays clean
+uv run adsaudit init acme            # creates workspaces/acme from the Acme template
 uv run adsaudit -w workspaces/acme status
 uv run adsaudit -w workspaces/acme estimate
 uv run adsaudit -w workspaces/acme export --csv
@@ -23,6 +25,7 @@ The demo workspace is "Acme Data", with competitors "Globex Leads" and "Initech 
 ```bash
 uv run adsaudit init my-brand
 cp .env.example .env                 # then add your keys
+# Edit workspaces/my-brand/workspace.yaml (brands, IDs, budgets)
 uv run adsaudit -w workspaces/my-brand estimate --pilot
 ```
 
