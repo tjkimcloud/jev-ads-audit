@@ -14,6 +14,7 @@ from adsaudit.errors import UserError
 from adsaudit.db import connection
 from adsaudit.db.connection import (
     DatabaseError,
+    ForeignDatabaseError,
     MigrationError,
     connect,
     current_version,
@@ -429,31 +430,84 @@ def test_commit_then_begin_inside_block_is_detected(conn):
     assert [r["run_id"] for r in conn.execute("SELECT run_id FROM runs")] == ["r1"]
 
 
-def test_foreign_sqlite_file_is_not_an_adsaudit_database(db):
+def _make_foreign(db, *statements):
     with closing(sqlite3.connect(db)) as other_app:
-        other_app.execute("CREATE TABLE runs (id INTEGER PRIMARY KEY, name TEXT)")
+        for stmt in statements:
+            other_app.execute(stmt)
         other_app.commit()
-    with pytest.raises(MigrationError, match="not an adsaudit database"):
+
+
+def _assert_untouched(db, before):
+    """Main file byte-identical, and no write-ahead content added beside it.
+
+    A read-only probe of a WAL-mode file (only adsaudit's own here) may leave an empty -wal
+    and a -shm, as any SQLite reader does; a rollback-journal file gets no sidecars at all.
+    """
+    assert db.read_bytes() == before
+    wal = db.with_name(db.name + "-wal")
+    assert not wal.exists() or wal.stat().st_size == 0
+    assert not db.with_name(db.name + "-journal").exists()
+
+
+def _assert_no_sidecars(db):
+    assert sorted(p.name for p in db.parent.iterdir() if p.name.startswith(db.name)) == [db.name]
+
+
+def test_foreign_sqlite_file_is_refused_untouched(db):
+    _make_foreign(db, "CREATE TABLE runs (id INTEGER PRIMARY KEY, name TEXT)", "INSERT INTO runs VALUES (1, 'x')")
+    before = db.read_bytes()
+    with pytest.raises(ForeignDatabaseError, match=r"audit\.db is not an adsaudit database \(found 1 objects"):
         open_db(db)
-    with closing(sqlite3.connect(db)) as c:
-        assert {r[0] for r in c.execute("SELECT name FROM sqlite_master WHERE type='table'")} == {"runs"}
+    _assert_untouched(db, before)
+    _assert_no_sidecars(db)
+    assert issubclass(ForeignDatabaseError, DatabaseError) and issubclass(ForeignDatabaseError, UserError)
 
 
-def test_foreign_migration_ledger_is_not_an_adsaudit_database(db):
-    # e.g. a Rails app's database: same ledger table name, different contents.
-    with closing(sqlite3.connect(db)) as other_app:
-        other_app.execute("CREATE TABLE schema_migrations (version TEXT PRIMARY KEY)")
-        other_app.execute("INSERT INTO schema_migrations VALUES ('20240101000000')")
-        other_app.commit()
-    with pytest.raises(MigrationError, match="not an adsaudit database"):
+def test_rails_style_ledger_is_refused_untouched(db):
+    # Same ledger table name, different columns and version format.
+    _make_foreign(
+        db,
+        "CREATE TABLE schema_migrations (version TEXT PRIMARY KEY)",
+        "INSERT INTO schema_migrations VALUES ('20240101000000')",
+        "CREATE TABLE users (id INTEGER PRIMARY KEY)",
+    )
+    before = db.read_bytes()
+    with pytest.raises(ForeignDatabaseError, match="not an adsaudit database"):
         open_db(db)
+    _assert_untouched(db, before)
+    _assert_no_sidecars(db)
 
 
-def test_database_from_newer_adsaudit_is_refused(db):
+def test_view_only_file_is_refused_untouched(db):
+    _make_foreign(db, "CREATE VIEW v AS SELECT 1 AS one")
+    before = db.read_bytes()
+    with pytest.raises(ForeignDatabaseError, match=r"found 1 objects"):
+        open_db(db)
+    _assert_untouched(db, before)
+    _assert_no_sidecars(db)
+
+
+def test_database_from_newer_adsaudit_is_refused_untouched(db):
     with database(db) as conn:
         conn.execute("INSERT INTO schema_migrations VALUES ('0099_future', '2027-01-01T00:00:00+00:00')")
-    with pytest.raises(MigrationError, match="0099_future"):
+    before = db.read_bytes()
+    with pytest.raises(DatabaseError, match="0099_future.*upgrade") as err:
         open_db(db)
+    assert not isinstance(err.value, ForeignDatabaseError)
+    _assert_untouched(db, before)
+
+
+def test_not_a_database_file_is_untouched(db):
+    db.write_bytes(b"this is not sqlite " * 200)
+    with pytest.raises(DatabaseError):
+        open_db(db)
+    assert db.read_bytes() == b"this is not sqlite " * 200
+
+
+def test_empty_existing_sqlite_file_is_adopted(db):
+    _make_foreign(db)  # valid SQLite file, no schema objects
+    with database(db) as conn:
+        assert current_version(conn) == "0001_init"
 
 
 def test_ledger_creation_under_held_lock_is_database_error(db, short_busy):

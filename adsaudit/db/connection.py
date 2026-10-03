@@ -4,6 +4,12 @@ Storage: a workspace database must live on a local disk. WAL mode relies on shar
 and file locking that network filesystems and cloud-synced folders (Dropbox, iCloud Drive,
 OneDrive, SMB/NFS shares) do not provide reliably; `connect` warns when WAL can't be enabled.
 
+Ownership: `connect` never writes to a file it doesn't own. An existing non-empty file is first
+inspected read-only; it is adopted only if it has no schema objects or carries the adsaudit
+ledger with versions this code knows. Another application's database raises
+ForeignDatabaseError, a database from a newer adsaudit raises DatabaseError, and either way
+the file is left as it was.
+
 Transaction policy:
 - Connections run in autocommit mode (`autocommit=True`), so the sqlite3 module never opens
   or commits a transaction on its own.
@@ -33,7 +39,7 @@ import sqlite3
 import time
 import warnings
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from datetime import UTC, datetime
 from importlib import resources
 from importlib.resources.abc import Traversable
@@ -53,6 +59,10 @@ _FIRST_WORD = re.compile(r"[A-Za-z]+")
 
 class DatabaseError(UserError):
     """The workspace database file can't be opened (missing folder, not a database, locked)."""
+
+
+class ForeignDatabaseError(DatabaseError):
+    """The file is a SQLite database, but another application's. It is left untouched."""
 
 
 class MigrationError(Exception):
@@ -87,9 +97,60 @@ def _enable_wal(conn: sqlite3.Connection) -> str:
             time.sleep(_BUSY_RETRY_SLEEP_S)
 
 
+_SCHEMA_OBJECTS = (
+    "SELECT type, name FROM sqlite_master "
+    "WHERE type IN ('table', 'view', 'index', 'trigger') AND name NOT LIKE 'sqlite_%'"
+)
+
+
+def _check_ownership(conn: sqlite3.Connection, db_path: Path | str, known: set[str]) -> bool:
+    """Raise unless the database is ours or empty. Returns True if it has our ledger.
+
+    Ours = no schema objects at all, or our ledger (version + applied_at columns) recording
+    only versions this code knows. Reads only; never writes.
+    """
+    objects = conn.execute(_SCHEMA_OBJECTS).fetchall()
+    if not objects:
+        return False
+    names = {(r[0], r[1]) for r in objects}
+    columns = set()
+    if ("table", "schema_migrations") in names:
+        columns = {r[1] for r in conn.execute("PRAGMA table_info(schema_migrations)")}
+    versions = (
+        [r[0] for r in conn.execute("SELECT version FROM schema_migrations")]
+        if columns == {"version", "applied_at"}
+        else None
+    )
+    if versions is None or any(not _MIGRATION_NAME.match(str(v)) for v in versions):
+        raise ForeignDatabaseError(
+            f"{db_path} is not an adsaudit database (found {len(objects)} objects, no adsaudit ledger). "
+            "It was left untouched; point the workspace at a new or adsaudit-created file."
+        )
+    if unknown := sorted(set(versions) - known):
+        raise DatabaseError(
+            f"{db_path} records migrations this adsaudit version doesn't have ({', '.join(unknown[:5])}). "
+            "It was created by a newer adsaudit: upgrade adsaudit to open it. The file was left untouched."
+        )
+    return True
+
+
+def _probe_existing(db_path: Path | str) -> None:
+    """Before any write, check an existing non-empty file read-only and refuse foreign ones."""
+    if str(db_path) == ":memory:":
+        return
+    path = Path(db_path)
+    if not path.is_file() or path.stat().st_size == 0:
+        return
+    known = {version for version, _ in _migration_files()}
+    uri = f"{path.resolve().as_uri()}?mode=ro"
+    with closing(sqlite3.connect(uri, uri=True, autocommit=True, timeout=BUSY_TIMEOUT_MS / 1000)) as ro:
+        _check_ownership(ro, db_path, known)
+
+
 def connect(db_path: Path | str) -> sqlite3.Connection:
     conn = None
     try:
+        _probe_existing(db_path)
         conn = sqlite3.connect(db_path, autocommit=True)
         conn.row_factory = sqlite3.Row
         conn.execute(f"PRAGMA busy_timeout = {BUSY_TIMEOUT_MS}")
@@ -204,17 +265,10 @@ def _db_file(conn: sqlite3.Connection) -> str:
     return row[2] or ":memory:"
 
 
-def _locked(conn: sqlite3.Connection, what: str, e: sqlite3.Error) -> DatabaseError:
+def _locked(conn: sqlite3.Connection, what: str) -> DatabaseError:
     return DatabaseError(
         f"Can't {what}: workspace database {_db_file(conn)} is locked by another adsaudit process "
         f"(waited {BUSY_TIMEOUT_MS} ms). Let the other run finish, then retry."
-    )
-
-
-def _not_ours(conn: sqlite3.Connection, detail: str, hint: str = "not an adsaudit database?") -> MigrationError:
-    return MigrationError(
-        "schema_migrations",
-        f"{_db_file(conn)} {detail}; {hint} Point the workspace at a new or adsaudit-created file.",
     )
 
 
@@ -229,14 +283,10 @@ def migrate(conn: sqlite3.Connection) -> list[str]:
     files = _migration_files()
     known = {version for version, _ in files}
     try:
-        tables = {
-            r[0]
-            for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'")
-        }
-        if "schema_migrations" not in tables:
-            if tables:
-                shown = ", ".join(sorted(tables)[:5])
-                raise _not_ours(conn, f"has tables ({shown}) but no adsaudit migration ledger")
+        # connect() already refused foreign files before writing; re-check for callers that
+        # built their own connection.
+        has_ledger = _check_ownership(conn, _db_file(conn), known)
+        if not has_ledger:
             try:
                 conn.execute(
                     "CREATE TABLE IF NOT EXISTS schema_migrations "
@@ -244,17 +294,11 @@ def migrate(conn: sqlite3.Connection) -> list[str]:
                 )
             except sqlite3.OperationalError as e:
                 if _is_busy(e):
-                    raise _locked(conn, "create the migration ledger", e) from e
+                    raise _locked(conn, "create the migration ledger") from e
                 raise
         applied = {r[0] for r in conn.execute("SELECT version FROM schema_migrations")}
     except sqlite3.Error as e:
         raise MigrationError("schema_migrations", e) from e
-    if unknown := sorted(applied - known):
-        raise _not_ours(
-            conn,
-            f"records migrations this adsaudit version doesn't have ({', '.join(unknown[:5])})",
-            "created by a newer adsaudit (upgrade adsaudit), or not an adsaudit database?",
-        )
 
     newly_applied = []
     for version, sql in files:
@@ -264,7 +308,7 @@ def migrate(conn: sqlite3.Connection) -> list[str]:
             conn.execute("BEGIN IMMEDIATE")
         except sqlite3.OperationalError as e:
             if _is_busy(e):
-                raise _locked(conn, f"apply migration {version}", e) from e
+                raise _locked(conn, f"apply migration {version}") from e
             raise MigrationError(version, e) from e
         try:
             # Re-check under the write lock: another process may have applied it meanwhile.
