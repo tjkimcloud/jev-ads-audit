@@ -5,14 +5,15 @@ import sys
 
 import pytest
 
-from adsaudit.db.connection import open_db
+from adsaudit.db.connection import database
 from adsaudit.ops import manifest
 from adsaudit.ops.manifest import code_version, finish_run, latest_runs, start_run
 
 
 @pytest.fixture
 def conn(tmp_path):
-    return open_db(tmp_path / "audit.db")
+    with database(tmp_path / "audit.db") as c:
+        yield c
 
 
 def test_start_run_records_manifest(conn):

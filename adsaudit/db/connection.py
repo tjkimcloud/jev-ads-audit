@@ -123,19 +123,30 @@ def _rollback_quietly(conn: sqlite3.Connection, original: BaseException) -> None
         original.add_note(f"rollback also failed: {rb}")
 
 
+_TXN_MARKER = "adsaudit_txn"
+
+
 @contextmanager
 def transaction(conn: sqlite3.Connection) -> Iterator[sqlite3.Connection]:
     """Group writes: BEGIN IMMEDIATE ... COMMIT, ROLLBACK if anything fails. Does not nest.
 
-    The block must not commit or roll back itself; that raises RuntimeError.
+    The block must not commit or roll back itself; that raises RuntimeError. A marker savepoint
+    taken right after BEGIN catches a block that commits and then begins a new transaction.
     """
     if conn.in_transaction:
         raise RuntimeError("transaction() does not nest: a transaction is already open")
     conn.execute("BEGIN IMMEDIATE")
     try:
+        conn.execute(f"SAVEPOINT {_TXN_MARKER}")
         yield conn
         if not conn.in_transaction:
             raise RuntimeError("transaction ended inside the block")
+        try:
+            conn.execute(f"RELEASE {_TXN_MARKER}")
+        except sqlite3.OperationalError as e:
+            if "no such savepoint" in str(e):
+                raise RuntimeError("transaction ended inside the block") from e
+            raise
         conn.execute("COMMIT")
     except BaseException as e:
         _rollback_quietly(conn, e)
@@ -188,20 +199,74 @@ def _migration_files(directory: Traversable | Path | None = None) -> list[tuple[
     return [(version, sql) for _, version, sql in sorted(out)]
 
 
+def _db_file(conn: sqlite3.Connection) -> str:
+    row = conn.execute("PRAGMA database_list").fetchone()
+    return row[2] or ":memory:"
+
+
+def _locked(conn: sqlite3.Connection, what: str, e: sqlite3.Error) -> DatabaseError:
+    return DatabaseError(
+        f"Can't {what}: workspace database {_db_file(conn)} is locked by another adsaudit process "
+        f"(waited {BUSY_TIMEOUT_MS} ms). Let the other run finish, then retry."
+    )
+
+
+def _not_ours(conn: sqlite3.Connection, detail: str, hint: str = "not an adsaudit database?") -> MigrationError:
+    return MigrationError(
+        "schema_migrations",
+        f"{_db_file(conn)} {detail}; {hint} Point the workspace at a new or adsaudit-created file.",
+    )
+
+
 def migrate(conn: sqlite3.Connection) -> list[str]:
-    """Apply any migrations not yet recorded. Returns the versions applied by this call."""
+    """Apply any migrations not yet recorded. Returns the versions applied by this call.
+
+    The ledger is read without a lock, so opening an up-to-date database never waits on
+    other writers. Only pending migrations take the write lock (and re-check the ledger).
+    """
     if conn.in_transaction:
         raise RuntimeError("migrate() must not run inside an open transaction")
+    files = _migration_files()
+    known = {version for version, _ in files}
     try:
-        conn.execute(
-            "CREATE TABLE IF NOT EXISTS schema_migrations (version TEXT PRIMARY KEY, applied_at TEXT NOT NULL)"
-        )
+        tables = {
+            r[0]
+            for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'")
+        }
+        if "schema_migrations" not in tables:
+            if tables:
+                shown = ", ".join(sorted(tables)[:5])
+                raise _not_ours(conn, f"has tables ({shown}) but no adsaudit migration ledger")
+            try:
+                conn.execute(
+                    "CREATE TABLE IF NOT EXISTS schema_migrations "
+                    "(version TEXT PRIMARY KEY, applied_at TEXT NOT NULL)"
+                )
+            except sqlite3.OperationalError as e:
+                if _is_busy(e):
+                    raise _locked(conn, "create the migration ledger", e) from e
+                raise
+        applied = {r[0] for r in conn.execute("SELECT version FROM schema_migrations")}
     except sqlite3.Error as e:
         raise MigrationError("schema_migrations", e) from e
+    if unknown := sorted(applied - known):
+        raise _not_ours(
+            conn,
+            f"records migrations this adsaudit version doesn't have ({', '.join(unknown[:5])})",
+            "created by a newer adsaudit (upgrade adsaudit), or not an adsaudit database?",
+        )
+
     newly_applied = []
-    for version, sql in _migration_files():
+    for version, sql in files:
+        if version in applied:
+            continue
         try:
             conn.execute("BEGIN IMMEDIATE")
+        except sqlite3.OperationalError as e:
+            if _is_busy(e):
+                raise _locked(conn, f"apply migration {version}", e) from e
+            raise MigrationError(version, e) from e
+        try:
             # Re-check under the write lock: another process may have applied it meanwhile.
             done = conn.execute("SELECT 1 FROM schema_migrations WHERE version = ?", (version,)).fetchone()
             if done:

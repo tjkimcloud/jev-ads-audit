@@ -1,6 +1,6 @@
 import pytest
 
-from adsaudit.db.connection import open_db
+from adsaudit.db.connection import database
 from adsaudit.ops.costs import record_cost, totals_by_provider
 from adsaudit.ops.failures import count_by_outcome, record_failure
 from adsaudit.ops.manifest import start_run
@@ -8,8 +8,8 @@ from adsaudit.ops.manifest import start_run
 
 @pytest.fixture
 def conn_and_run(tmp_path):
-    conn = open_db(tmp_path / "audit.db")
-    return conn, start_run(conn, "w", "competitor", {})
+    with database(tmp_path / "audit.db") as conn:
+        yield conn, start_run(conn, "w", "competitor", {})
 
 
 def test_failures_are_recorded_and_counted(conn_and_run):

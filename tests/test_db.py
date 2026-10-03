@@ -5,6 +5,7 @@ import textwrap
 import threading
 import time
 import warnings
+from contextlib import closing
 from pathlib import Path
 
 import pytest
@@ -28,21 +29,41 @@ def _tables(conn):
     return {r["name"] for r in rows}
 
 
-def test_open_db_creates_tables(tmp_path):
-    conn = open_db(tmp_path / "audit.db")
+def _scalar(db, sql):
+    """One value from a fresh, always-closed connection (sees only committed data)."""
+    with closing(sqlite3.connect(db)) as c:
+        return c.execute(sql).fetchone()[0]
+
+
+def _ledger_of(db):
+    with closing(sqlite3.connect(db)) as c:
+        c.row_factory = sqlite3.Row
+        return _ledger(c)
+
+
+@pytest.fixture
+def db(tmp_path):
+    return tmp_path / "audit.db"
+
+
+@pytest.fixture
+def conn(db):
+    with database(db) as c:
+        yield c
+
+
+def test_open_db_creates_tables(conn):
     assert {"runs", "failures", "costs", "schema_migrations"} <= _tables(conn)
     assert current_version(conn) == "0001_init"
 
 
-def test_migrations_are_applied_once(tmp_path):
-    conn = open_db(tmp_path / "audit.db")
+def test_migrations_are_applied_once(conn):
     assert migrate(conn) == []
     count = conn.execute("SELECT COUNT(*) FROM schema_migrations").fetchone()[0]
     assert count == 1
 
 
-def test_wal_and_foreign_keys_enabled(tmp_path):
-    conn = open_db(tmp_path / "audit.db")
+def test_wal_and_foreign_keys_enabled(conn):
     assert conn.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
     assert conn.execute("PRAGMA foreign_keys").fetchone()[0] == 1
 
@@ -53,9 +74,9 @@ def test_reopening_existing_db_keeps_data(tmp_path):
     conn.execute(
         "INSERT INTO runs VALUES ('r1','w','competitor','running','2026-10-02T00:00:00+00:00',NULL,'0.1.0','{}')"
     )
-    conn.commit()
     conn.close()
-    assert open_db(db).execute("SELECT run_id FROM runs").fetchone()["run_id"] == "r1"
+    with database(db) as again:
+        assert again.execute("SELECT run_id FROM runs").fetchone()["run_id"] == "r1"
 
 
 GOOD_0001 = connection._migration_files()[0]
@@ -74,11 +95,10 @@ def test_failed_migration_is_rolled_back_and_fails_the_same_way_again(tmp_path, 
     assert first.value.version == "0002_bad"
     assert isinstance(first.value.__cause__, sqlite3.Error)
 
-    conn = sqlite3.connect(db)
-    conn.row_factory = sqlite3.Row
-    assert "half_done" not in _tables(conn)
-    assert _ledger(conn) == ["0001_init"]
-    conn.close()
+    with closing(sqlite3.connect(db)) as raw:
+        raw.row_factory = sqlite3.Row
+        assert "half_done" not in _tables(raw)
+        assert _ledger(raw) == ["0001_init"]
 
     with pytest.raises(MigrationError) as second:
         open_db(db)
@@ -86,11 +106,10 @@ def test_failed_migration_is_rolled_back_and_fails_the_same_way_again(tmp_path, 
     assert "already exists" not in str(second.value)
 
 
-def test_transaction_rolls_back_helper_writes(tmp_path):
+def test_transaction_rolls_back_helper_writes(conn):
     from adsaudit.ops.failures import count_by_outcome, record_failure
     from adsaudit.ops.manifest import start_run
 
-    conn = open_db(tmp_path / "audit.db")
     run_id = start_run(conn, "w", "competitor", {})
     with pytest.raises(RuntimeError):
         with transaction(conn):
@@ -99,21 +118,16 @@ def test_transaction_rolls_back_helper_writes(tmp_path):
     assert count_by_outcome(conn) == {}
 
 
-def test_write_outside_transaction_persists_without_commit(tmp_path):
+def test_write_outside_transaction_persists_without_commit(db, conn):
     from adsaudit.ops.failures import record_failure
     from adsaudit.ops.manifest import start_run
 
-    db = tmp_path / "audit.db"
-    conn = open_db(db)
     run_id = start_run(conn, "w", "competitor", {})
     record_failure(conn, run_id, "media", "HTTP 403", "skipped")
-    other = connect(db)
-    assert other.execute("SELECT COUNT(*) FROM failures").fetchone()[0] == 1
+    assert _scalar(db, "SELECT COUNT(*) FROM failures") == 1
 
 
-def test_transaction_commits_on_success_and_rejects_nesting(tmp_path):
-    db = tmp_path / "audit.db"
-    conn = open_db(db)
+def test_transaction_commits_on_success_and_rejects_nesting(db, conn):
     with transaction(conn):
         conn.execute(
             "INSERT INTO runs VALUES ('r1','w','competitor','running','2026-10-02T00:00:00+00:00',NULL,'0.1.0','{}')"
@@ -121,15 +135,15 @@ def test_transaction_commits_on_success_and_rejects_nesting(tmp_path):
         with pytest.raises(RuntimeError):
             with transaction(conn):
                 pass
-    assert connect(db).execute("SELECT COUNT(*) FROM runs").fetchone()[0] == 1
+    assert _scalar(db, "SELECT COUNT(*) FROM runs") == 1
 
 
 def test_two_connections_migrate_same_new_file(tmp_path):
     db = tmp_path / "audit.db"
-    a, b = connect(db), connect(db)
-    assert migrate(a) == ["0001_init"]
-    assert migrate(b) == []
-    assert _ledger(a) == ["0001_init"]
+    with closing(connect(db)) as a, closing(connect(db)) as b:
+        assert migrate(a) == ["0001_init"]
+        assert migrate(b) == []
+        assert _ledger(a) == ["0001_init"]
 
 
 def test_concurrent_first_open_threads(tmp_path):
@@ -150,11 +164,12 @@ def test_concurrent_first_open_threads(tmp_path):
     for t in threads:
         t.join()
     assert errors == []
-    assert _ledger(connect(db)) == ["0001_init"]
+    assert _ledger_of(db) == ["0001_init"]
 
 
 def test_busy_timeout_set(tmp_path):
-    assert connect(tmp_path / "audit.db").execute("PRAGMA busy_timeout").fetchone()[0] == 5000
+    with closing(connect(tmp_path / "audit.db")) as c:
+        assert c.execute("PRAGMA busy_timeout").fetchone()[0] == 5000
 
 
 def test_migration_names_are_validated(tmp_path):
@@ -180,13 +195,13 @@ def test_duplicate_migration_number_is_rejected(tmp_path):
 def test_non_wal_journal_mode_warns():
     # An in-memory database cannot use WAL, standing in for a filesystem that refuses it.
     with pytest.warns(UserWarning, match="local disk"):
-        connect(":memory:")
+        connect(":memory:").close()
 
 
 def test_wal_on_local_disk_does_not_warn(tmp_path):
     with warnings.catch_warnings():
         warnings.simplefilter("error")
-        connect(tmp_path / "audit.db")
+        connect(tmp_path / "audit.db").close()
 
 
 def test_database_context_manager_closes(tmp_path):
@@ -248,9 +263,12 @@ def test_concurrent_first_open_processes(tmp_path):
             assert time.monotonic() < deadline, "children never became ready"
             time.sleep(0.005)
         go.touch()
-        results = [(p.wait(timeout=30), p.stderr.read()) for p in procs]
+        results = []
+        for p in procs:
+            _, err = p.communicate(timeout=30)  # also closes the pipes
+            results.append((p.returncode, err))
         assert [code for code, _ in results] == [0] * procs_per_round, [err for _, err in results if err]
-        assert _ledger(connect(db)) == ["0001_init"]
+        assert _ledger_of(db) == ["0001_init"]
 
 
 def test_connect_retries_busy_wal_switch(tmp_path, monkeypatch):
@@ -264,8 +282,8 @@ def test_connect_retries_busy_wal_switch(tmp_path, monkeypatch):
     try:
         with warnings.catch_warnings():
             warnings.simplefilter("error")
-            conn = connect(db)
-        assert conn.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
+            with closing(connect(db)) as conn:
+                assert conn.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
     finally:
         timer.join()
         holder.close()
@@ -291,9 +309,7 @@ def _seed_run(conn, run_id="r1"):
     )
 
 
-def test_deferred_fk_violation_at_commit_leaves_connection_usable(tmp_path):
-    db = tmp_path / "audit.db"
-    conn = open_db(db)
+def test_deferred_fk_violation_at_commit_leaves_connection_usable(db, conn):
     with pytest.raises(sqlite3.IntegrityError, match="FOREIGN KEY"):
         with transaction(conn):
             conn.execute("PRAGMA defer_foreign_keys = ON")
@@ -305,12 +321,11 @@ def test_deferred_fk_violation_at_commit_leaves_connection_usable(tmp_path):
     with transaction(conn):
         _seed_run(conn, "r1")
     _seed_run(conn, "r2")
-    assert connect(db).execute("SELECT COUNT(*) FROM runs").fetchone()[0] == 2
-    assert connect(db).execute("SELECT COUNT(*) FROM failures").fetchone()[0] == 0
+    assert _scalar(db, "SELECT COUNT(*) FROM runs") == 2
+    assert _scalar(db, "SELECT COUNT(*) FROM failures") == 0
 
 
-def test_disk_full_surfaces_original_error(tmp_path):
-    conn = open_db(tmp_path / "audit.db")
+def test_disk_full_surfaces_original_error(conn):
     pages = conn.execute("PRAGMA page_count").fetchone()[0]
     conn.execute(f"PRAGMA max_page_count = {pages}")
     with pytest.raises(sqlite3.OperationalError, match="full"):
@@ -320,8 +335,7 @@ def test_disk_full_surfaces_original_error(tmp_path):
     assert not conn.in_transaction
 
 
-def test_block_that_ends_the_transaction_is_an_error(tmp_path):
-    conn = open_db(tmp_path / "audit.db")
+def test_block_that_ends_the_transaction_is_an_error(conn):
     with pytest.raises(RuntimeError, match="transaction ended inside the block"):
         with transaction(conn):
             conn.execute("COMMIT")
@@ -329,12 +343,11 @@ def test_block_that_ends_the_transaction_is_an_error(tmp_path):
 
 
 def test_ledger_creation_failure_is_migration_error(tmp_path):
-    db = tmp_path / "audit.db"
-    conn = connect(db)
-    conn.execute("PRAGMA query_only = ON")
-    with pytest.raises(MigrationError):
-        migrate(conn)
-    assert not conn.in_transaction
+    with closing(connect(tmp_path / "audit.db")) as conn:
+        conn.execute("PRAGMA query_only = ON")
+        with pytest.raises(MigrationError):
+            migrate(conn)
+        assert not conn.in_transaction
 
 
 @pytest.mark.parametrize(
@@ -368,6 +381,89 @@ def test_script_that_ends_transaction_is_migration_error(tmp_path, monkeypatch):
     with pytest.raises(MigrationError) as err:
         open_db(db)
     assert err.value.version == "0002_sneaky"
-    conn = connect(db)
-    assert _ledger(conn) == ["0001_init"]
+    assert _ledger_of(db) == ["0001_init"]
+
+
+# --- round 3: lock only for pending migrations, foreign databases ------------------------------
+
+
+@pytest.fixture
+def short_busy(monkeypatch):
+    monkeypatch.setattr(connection, "BUSY_TIMEOUT_MS", 100)
+
+
+@pytest.fixture
+def other_writer(db):
+    """Another connection holding the write lock on an up-to-date database."""
+    with database(db):
+        pass
+    holder = sqlite3.connect(db, autocommit=True)
+    holder.execute("BEGIN IMMEDIATE")
+    yield holder
+    holder.execute("ROLLBACK")
+    holder.close()
+
+
+def test_up_to_date_db_opens_while_another_process_writes(db, short_busy, other_writer):
+    with database(db) as conn:
+        assert current_version(conn) == "0001_init"
+
+
+def test_pending_migration_under_held_lock_is_database_error(db, short_busy, other_writer, monkeypatch):
+    more = ("0002_more", "CREATE TABLE more_stuff (x INTEGER);")
+    monkeypatch.setattr(connection, "_migration_files", lambda: [GOOD_0001, more])
+    with pytest.raises(DatabaseError, match="audit.db") as err:
+        open_db(db)
+    assert not isinstance(err.value, MigrationError)
+    assert "0002_more" in str(err.value)
+
+
+def test_commit_then_begin_inside_block_is_detected(conn):
+    with pytest.raises(RuntimeError, match="transaction ended inside the block"):
+        with transaction(conn):
+            _seed_run(conn, "r1")
+            conn.execute("COMMIT")
+            conn.execute("BEGIN")
+            _seed_run(conn, "r2")
     assert not conn.in_transaction
+    assert [r["run_id"] for r in conn.execute("SELECT run_id FROM runs")] == ["r1"]
+
+
+def test_foreign_sqlite_file_is_not_an_adsaudit_database(db):
+    with closing(sqlite3.connect(db)) as other_app:
+        other_app.execute("CREATE TABLE runs (id INTEGER PRIMARY KEY, name TEXT)")
+        other_app.commit()
+    with pytest.raises(MigrationError, match="not an adsaudit database"):
+        open_db(db)
+    with closing(sqlite3.connect(db)) as c:
+        assert {r[0] for r in c.execute("SELECT name FROM sqlite_master WHERE type='table'")} == {"runs"}
+
+
+def test_foreign_migration_ledger_is_not_an_adsaudit_database(db):
+    # e.g. a Rails app's database: same ledger table name, different contents.
+    with closing(sqlite3.connect(db)) as other_app:
+        other_app.execute("CREATE TABLE schema_migrations (version TEXT PRIMARY KEY)")
+        other_app.execute("INSERT INTO schema_migrations VALUES ('20240101000000')")
+        other_app.commit()
+    with pytest.raises(MigrationError, match="not an adsaudit database"):
+        open_db(db)
+
+
+def test_database_from_newer_adsaudit_is_refused(db):
+    with database(db) as conn:
+        conn.execute("INSERT INTO schema_migrations VALUES ('0099_future', '2027-01-01T00:00:00+00:00')")
+    with pytest.raises(MigrationError, match="0099_future"):
+        open_db(db)
+
+
+def test_ledger_creation_under_held_lock_is_database_error(db, short_busy):
+    with closing(sqlite3.connect(db)) as setup:  # empty WAL-mode file, no tables yet
+        assert setup.execute("PRAGMA journal_mode=WAL").fetchone()[0] == "wal"
+    holder = sqlite3.connect(db, autocommit=True)
+    holder.execute("BEGIN IMMEDIATE")
+    try:
+        with pytest.raises(DatabaseError, match="audit.db.*locked"):
+            open_db(db)
+    finally:
+        holder.execute("ROLLBACK")
+        holder.close()
