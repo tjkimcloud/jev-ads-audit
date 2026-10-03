@@ -1,4 +1,4 @@
-"""Command line: `adsaudit [-w WORKSPACE] {init,status,estimate}`.
+"""Command line: `adsaudit [-w WORKSPACE] {init,status,estimate,export}`.
 
 Exit codes: 0 ok, 1 internal failure (e.g. a migration could not be applied), 2 something the
 user can fix (bad config, missing workspace, foreign database, bad arguments).
@@ -21,6 +21,7 @@ from adsaudit.config.loader import load_workspace
 from adsaudit.config.schema import Workspace
 from adsaudit.db.connection import MigrationError, database
 from adsaudit.errors import UserError
+from adsaudit.export.csv_export import export_csv
 from adsaudit.ops.estimate import HEADROOM, estimate
 from adsaudit.ops.status import build_status
 from adsaudit.paths import WorkspacePaths, resolve_workspace
@@ -31,7 +32,7 @@ _WORKSPACE_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
 
 def _console() -> Console:
     # markup off: brand names and ad copy are untrusted and may contain [brackets].
-    return Console(width=120, markup=False, highlight=False)
+    return Console(width=120, markup=False, highlight=False, soft_wrap=True)
 
 
 def _usd(x: float | None) -> str:
@@ -148,6 +149,14 @@ def cmd_estimate(args: argparse.Namespace, out: Console) -> int:
     return 0
 
 
+def cmd_export(args: argparse.Namespace, out: Console) -> int:
+    paths, _ = _load(args)
+    with database(paths.db) as conn:
+        folder = export_csv(conn, paths.root / "exports")
+    out.print(str(folder))
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="adsaudit", description="Competitor and own-account ad intelligence.")
     parser.add_argument(
@@ -166,6 +175,10 @@ def build_parser() -> argparse.ArgumentParser:
     p_est = sub.add_parser("estimate", help="pre-run cost estimate against the workspace budgets")
     p_est.add_argument("--pilot", action="store_true", help="estimate the pilot sample instead of a full run")
     p_est.set_defaults(func=cmd_estimate)
+
+    p_export = sub.add_parser("export", help="export every workspace table")
+    p_export.add_argument("--csv", action="store_true", required=True, help="write one CSV per table")
+    p_export.set_defaults(func=cmd_export)
     return parser
 
 
