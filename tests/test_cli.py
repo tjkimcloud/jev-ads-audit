@@ -1,0 +1,198 @@
+import shutil
+import sqlite3
+from contextlib import closing
+from pathlib import Path
+
+import pytest
+
+from adsaudit import cli
+from adsaudit.db.connection import MigrationError
+
+ACME = Path(__file__).resolve().parent.parent / "examples" / "acme"
+
+
+@pytest.fixture(autouse=True)
+def _isolated(tmp_path, monkeypatch):
+    # No ADSAUDIT_WORKSPACE from the developer's shell, and no .env picked up from the repo.
+    monkeypatch.delenv("ADSAUDIT_WORKSPACE", raising=False)
+    monkeypatch.chdir(tmp_path)
+
+
+@pytest.fixture
+def ws(tmp_path):
+    dest = tmp_path / "acme"
+    shutil.copytree(ACME, dest)
+    return dest
+
+
+def run(capsys, *argv):
+    code = cli.main(list(argv))
+    out, err = capsys.readouterr()
+    return code, out, err
+
+
+def _edit(ws, old, new):
+    path = ws / "workspace.yaml"
+    text = path.read_text()
+    assert old in text
+    path.write_text(text.replace(old, new))
+
+
+def test_status_on_acme_copy(capsys, ws):
+    code, out, err = run(capsys, "-w", str(ws), "status")
+    assert code == 0, err
+    assert "acme-demo" in out
+    assert "Globex Leads" in out
+    assert "1/2 verified" in out
+    assert "0001_init" in out
+    assert "No runs yet." in out
+    assert (ws / "audit.db").is_file()
+
+
+def test_status_reports_reconciliation_honestly(capsys, ws):
+    from adsaudit.db.connection import database
+    from adsaudit.ops.costs import record_cost
+    from adsaudit.ops.failures import record_failure
+    from adsaudit.ops.manifest import start_run
+
+    with database(ws / "audit.db") as conn:
+        run_id = start_run(conn, "acme-demo", "competitor", {})
+        record_cost(conn, run_id, "jev", "judge", 1000, "input_token", 0.002)
+        record_cost(conn, run_id, "jev", "judge", 500, "input_token", 0.001, actual_usd=0.0011)
+        record_cost(conn, run_id, "apify", "collect", 20, "ad", 0.10)
+        record_failure(conn, run_id, "media", "HTTP 403", "marked_missing")
+    code, out, err = run(capsys, "-w", str(ws), "status")
+    assert code == 0, err
+    assert run_id in out
+    assert "marked_missing" in out
+    assert "jev: estimated $0.0030; reconciled 1/2 rows: actual $0.0011 vs estimated $0.0010" in out
+    assert "apify: estimated $0.1000; not reconciled" in out
+
+
+def test_workspace_from_env(capsys, ws, monkeypatch):
+    monkeypatch.setenv("ADSAUDIT_WORKSPACE", str(ws))
+    code, out, _ = run(capsys, "status")
+    assert code == 0
+    assert "acme-demo" in out
+
+
+def test_estimate_on_acme_copy(capsys, ws):
+    code, out, err = run(capsys, "-w", str(ws), "estimate")
+    assert code == 0, err
+    assert "estimate" in out.lower()
+    assert "Total (raw)" in out
+    assert "Gated total" in out
+    assert "Full estimate" in out
+    assert "volume ratios are pre-pilot estimates" in out
+    # meta sampling is "all": the assumption is surfaced
+    assert "active ads/brand assumed" in out
+    assert not (ws / "audit.db").exists()
+
+
+def test_estimate_pilot(capsys, ws):
+    code, out, err = run(capsys, "-w", str(ws), "estimate", "--pilot")
+    assert code == 0, err
+    assert "Pilot estimate" in out
+
+
+def test_estimate_warns_uncapped_and_unknown_budget_keys(capsys, ws):
+    _edit(ws, "jev: 1.0}", "jevv: 1.0}")
+    code, out, err = run(capsys, "-w", str(ws), "estimate")
+    assert code == 0, err
+    assert "no per-run cap: jev" in out
+    assert "budget key matches no provider: jevv (typo?)" in out
+
+
+def test_estimate_over_budget(capsys, ws):
+    _edit(ws, "apify: 5.0", "apify: 0.01")
+    code, out, err = run(capsys, "-w", str(ws), "estimate")
+    assert code == 0, err
+    assert "Over budget: apify $" in out
+    assert "> cap $0.01" in out
+    assert "a run would stop here" in out
+
+
+def test_estimate_all_sampling_outside_meta_is_user_error(capsys, ws):
+    _edit(
+        ws,
+        "linkedin: {pilot_per_brand: 15, full_per_brand: 100, lookback_months: 12}",
+        "linkedin: {pilot_per_brand: all, full_per_brand: 100, lookback_months: 12}",
+    )
+    code, _, err = run(capsys, "-w", str(ws), "estimate")
+    assert code == 2
+    assert err.startswith("error: ")
+    assert "linkedin" in err
+
+
+def test_no_workspace_is_user_error(capsys):
+    code, _, err = run(capsys, "status")
+    assert code == 2
+    assert "No workspace given" in err
+    assert "Traceback" not in err
+
+
+def test_config_typo_is_user_error(capsys, ws):
+    with (ws / "workspace.yaml").open("a") as f:
+        f.write("chanels: [meta]\n")
+    code, _, err = run(capsys, "-w", str(ws), "status")
+    assert code == 2
+    assert "chanels" in err
+
+
+def test_foreign_database_is_user_error(capsys, ws):
+    with closing(sqlite3.connect(ws / "audit.db")) as conn:
+        conn.execute("CREATE TABLE notes (body TEXT)")
+        conn.commit()
+    before = (ws / "audit.db").read_bytes()
+    code, _, err = run(capsys, "-w", str(ws), "status")
+    assert code == 2
+    assert "not an adsaudit database" in err
+    assert (ws / "audit.db").read_bytes() == before
+
+
+def test_migration_error_exits_1_without_traceback(capsys, ws, monkeypatch):
+    def boom(_path):
+        raise MigrationError("0002_x", "disk I/O error")
+
+    monkeypatch.setattr(cli, "database", boom)
+    code, _, err = run(capsys, "-w", str(ws), "status")
+    assert code == 1
+    assert err.strip() == "error: migration 0002_x failed: disk I/O error"
+
+
+def test_init_creates_workspace_then_refuses(capsys, tmp_path):
+    code, out, err = run(capsys, "init", "client-x")
+    assert code == 0, err
+    created = tmp_path / "workspaces" / "client-x" / "workspace.yaml"
+    assert created.read_text() == (ACME / "workspace.yaml").read_text()
+    assert "client-x" in out
+    code, _, err = run(capsys, "init", "client-x")
+    assert code == 2
+    assert "already exists" in err
+
+
+def test_init_with_template(capsys, tmp_path):
+    template = tmp_path / "tpl.yaml"
+    template.write_text("name: from-template\n")
+    code, _, err = run(capsys, "init", "client-y", "--template", str(template))
+    assert code == 0, err
+    assert (tmp_path / "workspaces" / "client-y" / "workspace.yaml").read_text() == "name: from-template\n"
+
+
+def test_init_missing_template(capsys, tmp_path):
+    code, _, err = run(capsys, "init", "client-z", "--template", str(tmp_path / "nope.yaml"))
+    assert code == 2
+    assert not (tmp_path / "workspaces" / "client-z").exists()
+
+
+@pytest.mark.parametrize("name", ["../escape", "a/b", ".hidden", ""])
+def test_init_rejects_unsafe_names(capsys, tmp_path, name):
+    code, _, err = run(capsys, "init", name)
+    assert code == 2
+    assert not (tmp_path / "escape").exists()
+
+
+def test_no_command_is_usage_error(capsys):
+    with pytest.raises(SystemExit) as exc:
+        cli.main([])
+    assert exc.value.code == 2
