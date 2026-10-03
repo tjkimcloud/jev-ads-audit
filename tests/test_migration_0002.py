@@ -138,17 +138,21 @@ def test_judgment_routing_and_uniqueness(conn):
     )
     insert = (
         "INSERT INTO judgments (unit_id, element, question_id, pack, pack_version, model, answer, routed_to, "
-        "run_id, at) VALUES ('linkedin:1#v0', 'hook', 'hook_type', 'core', 'core@1', 'jev-1.13.0', '\"pain\"', ?, "
-        "'r1', 'now')"
+        "run_id, at, state_sha256) VALUES ('linkedin:1#v0', 'hook', 'hook_type', 'core', 'core@1', 'jev-1.13.0', "
+        "'\"pain\"', ?, 'r1', 'now', 'sha-a')"
     )
     conn.execute(insert, ("none",))
+    # The same question on changed content is a new judgment; the old one stays as history.
+    conn.execute(insert.replace("'sha-a'", "'sha-b'"), ("none",))
+    with pytest.raises(sqlite3.IntegrityError):  # state hash is required
+        conn.execute(insert.replace("'sha-a'", "NULL"), ("none",))
     with pytest.raises(sqlite3.IntegrityError):  # duplicate judgment
         conn.execute(insert, ("human",))
     with pytest.raises(sqlite3.IntegrityError):  # bad routing
         conn.execute(insert.replace("hook_type", "names_pain"), ("robot",))
     with pytest.raises(sqlite3.IntegrityError):  # judgment for an element that doesn't exist
         conn.execute(insert.replace("'hook'", "'body'"), ("none",))
-    jid = conn.execute("SELECT judgment_id FROM judgments").fetchone()[0]
+    jid = conn.execute("SELECT judgment_id FROM judgments ORDER BY judgment_id").fetchone()[0]
     with pytest.raises(sqlite3.IntegrityError):
         conn.execute(
             "INSERT INTO reviews (judgment_id, reviewer, decision, at) VALUES (?, 'a', 'approve', 'now')", (jid,)
@@ -176,3 +180,44 @@ def test_foreign_key_check_clean_after_migration(tmp_path):
         assert c.execute("PRAGMA foreign_key_check").fetchall() == []
     with closing(sqlite3.connect(tmp_path / "audit.db")) as raw:
         assert raw.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+
+
+def test_judgments_indexed_by_routing(conn):
+    assert ("routed_to",) in _indexed_prefixes(conn, "judgments")
+
+
+def test_variants_and_assets_track_last_observed_run(conn):
+    _ad(conn)
+    for table in ("variants", "assets"):
+        cols = {r["name"] for r in conn.execute(f"PRAGMA table_info({table})")}
+        assert "last_observed_run" in cols
+        assert ("last_observed_run",) in _fk_columns(conn, table)
+    with pytest.raises(sqlite3.IntegrityError):
+        conn.execute(
+            "INSERT INTO variants (variant_id, record_id, version_index, last_observed_run) "
+            "VALUES ('linkedin:1#v0', 'linkedin:1', 0, 'no-such-run')"
+        )
+
+
+def test_ad_pages_one_link_per_variant_kind_and_card(conn):
+    _ad(conn)
+    conn.execute(
+        "INSERT INTO variants (variant_id, record_id, version_index) VALUES ('linkedin:1#v0', 'linkedin:1', 0)"
+    )
+    for i in range(2):
+        conn.execute(
+            "INSERT INTO assets (asset_id, record_id, variant_id, kind, position) "
+            "VALUES (?, 'linkedin:1', 'linkedin:1#v0', 'carousel_card', ?)",
+            (f"linkedin:1#v0/a{i}", i),
+        )
+    insert = "INSERT INTO ad_pages (record_id, variant_id, asset_id, link_kind) VALUES ('linkedin:1', 'linkedin:1#v0', ?, ?)"
+    conn.execute(insert, (None, "destination"))
+    conn.execute(insert, ("linkedin:1#v0/a0", "destination"))
+    conn.execute(insert, ("linkedin:1#v0/a1", "destination"))
+    conn.execute(insert, (None, "lead_form"))
+    with pytest.raises(sqlite3.IntegrityError):
+        conn.execute(insert, (None, "destination"))
+    with pytest.raises(sqlite3.IntegrityError):
+        conn.execute(insert, ("linkedin:1#v0/a0", "destination"))
+    with pytest.raises(sqlite3.IntegrityError):
+        conn.execute(insert, ("linkedin:1#v0/a9", "destination"))

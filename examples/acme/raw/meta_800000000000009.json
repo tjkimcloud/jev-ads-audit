@@ -35,6 +35,8 @@
         {
           "kind": "carousel_card",
           "source_url": "https://example.invalid/acme-demo/fb-globex-carousel-1.jpg",
+          "headline": "Job-change alerts",
+          "destination_url": "https://globex-leads.example/plays/job-change",
           "position": 0,
           "width": 1080,
           "height": 1080,
@@ -45,6 +47,8 @@
         {
           "kind": "carousel_card",
           "source_url": "https://example.invalid/acme-demo/fb-globex-carousel-2.jpg",
+          "headline": "Funding triggers",
+          "destination_url": "https://globex-leads.example/plays/funding",
           "position": 1,
           "width": 1080,
           "height": 1080,
@@ -55,6 +59,8 @@
         {
           "kind": "carousel_card",
           "source_url": "https://example.invalid/acme-demo/fb-globex-carousel-3.jpg",
+          "headline": "Competitor churn",
+          "destination_url": "https://globex-leads.example/plays/churn",
           "position": 2,
           "width": 1080,
           "height": 1080,

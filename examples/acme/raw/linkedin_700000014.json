@@ -35,6 +35,8 @@
         {
           "kind": "carousel_card",
           "source_url": "https://example.invalid/acme-demo/li-globex-carousel-1.jpg",
+          "headline": "Know who's on your site",
+          "destination_url": null,
           "position": 0,
           "width": 1080,
           "height": 1080,
@@ -45,6 +47,8 @@
         {
           "kind": "carousel_card",
           "source_url": "https://example.invalid/acme-demo/li-globex-carousel-2.jpg",
+          "headline": "Spot teams that are growing",
+          "destination_url": null,
           "position": 1,
           "width": 1080,
           "height": 1080,
@@ -55,6 +59,8 @@
         {
           "kind": "carousel_card",
           "source_url": "https://example.invalid/acme-demo/li-globex-carousel-3.jpg",
+          "headline": "Reach newly funded accounts",
+          "destination_url": null,
           "position": 2,
           "width": 1080,
           "height": 1080,

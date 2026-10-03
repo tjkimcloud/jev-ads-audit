@@ -35,6 +35,8 @@
         {
           "kind": "carousel_card",
           "source_url": "https://example.invalid/acme-demo/fb-acme-carousel-1.jpg",
+          "headline": "Direct dials that connect",
+          "destination_url": "https://www.acme-data.example/product/phone",
           "position": 0,
           "width": 1080,
           "height": 1080,
@@ -45,6 +47,8 @@
         {
           "kind": "carousel_card",
           "source_url": "https://example.invalid/acme-demo/fb-acme-carousel-2.jpg",
+          "headline": "Emails that land",
+          "destination_url": "https://www.acme-data.example/product/email",
           "position": 1,
           "width": 1080,
           "height": 1080,
@@ -55,6 +59,8 @@
         {
           "kind": "carousel_card",
           "source_url": "https://example.invalid/acme-demo/fb-acme-carousel-3.jpg",
+          "headline": "See the whole buying team",
+          "destination_url": "https://www.acme-data.example/product/org-charts",
           "position": 2,
           "width": 1080,
           "height": 1080,

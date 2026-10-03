@@ -34,6 +34,8 @@
         {
           "kind": "image",
           "source_url": "https://example.invalid/acme-demo/gd-acme-300x250.jpg",
+          "headline": null,
+          "destination_url": null,
           "position": 0,
           "width": 300,
           "height": 250,

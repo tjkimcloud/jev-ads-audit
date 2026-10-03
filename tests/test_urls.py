@@ -39,6 +39,19 @@ CASES = [
     ("https://acme.example:99999/", None),
     ("", None),
     (None, None),
+    # newer tracking params, hsa_* prefix; trk is left alone
+    ("https://acme.example/a?hsa_acc=1&hsa_cam=2&mkt_tok=x&gad_source=1&gad_campaignid=9&_gl=y&srsltid=z",
+     "https://acme.example/a"),
+    ("https://acme.example/a?igshid=1&s_kwcid=2&ef_id=3&_ga=4&yclid=5&twclid=6&ttclid=7&wickedid=8&trk=nav",
+     "https://acme.example/a?trk=nav"),
+    # ';' separates query params too
+    ("https://acme.example/a?b=2;utm_source=x;a=1", "https://acme.example/a?a=1&b=2"),
+    # IDNA hosts and trailing dots
+    ("https://Bücher.example/katalog", "https://xn--bcher-kva.example/katalog"),
+    ("https://acme.example./pricing", "https://acme.example/pricing"),
+    ("https://./x", None),
+    # spaces percent-encoded
+    ("https://acme.example/free trial?plan=pro team", "https://acme.example/free%20trial?plan=pro%20team"),
 ]
 
 

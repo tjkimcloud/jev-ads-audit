@@ -72,12 +72,24 @@ def vid(name: str, seconds: float, transcript: str, w: int = 1920, h: int = 1080
     }
 
 
-def cards(name: str, texts: list[str], kind: str = "carousel_card", w: int = 1080, h: int = 1080) -> list[dict]:
-    return [img(f"{name}-{i + 1}", w, h, pos=i, kind=kind, ocr=t) for i, t in enumerate(texts)]
+def pages(name: str, texts: list[str]) -> list[dict]:
+    """Document ad pages (1080x1350) with their page text as OCR."""
+    return [img(f"{name}-{i + 1}", 1080, 1350, pos=i, kind="document_page", ocr=t) for i, t in enumerate(texts)]
 
 
 def landing(brand: str, path: str, tracking: str = "") -> str:
     return f"{SITES[brand]}{path}{tracking}"
+
+
+def carousel(name: str, brand: str, items: list[tuple[str, str, str | None]]) -> list[dict]:
+    """Carousel cards from (image text, card headline, card landing path or None for the ad's link)."""
+    out = []
+    for i, (text, headline, path) in enumerate(items):
+        card = img(f"{name}-{i + 1}", 1080, 1080, pos=i, kind="carousel_card", ocr=text)
+        card["headline"] = headline
+        card["destination_url"] = landing(brand, path) if path else None
+        out.append(card)
+    return out
 
 
 # ---------------------------------------------------------------------------------------------
@@ -117,21 +129,21 @@ def linkedin_ads() -> list[dict]:
             body="Three ways revenue teams use Acme Data this quarter. Swipe through.",
             headline="Build pipeline from verified data", cta_text="Learn more",
             destination_url=landing("Acme Data", "/use-cases"),
-            assets=cards("li-acme-carousel", [
-                "1. Find buyers who are in market now",
-                "2. Reach them on a number that connects",
-                "3. Sync it all to your CRM automatically",
-                "Start free today",
+            assets=carousel("li-acme-carousel", "Acme Data", [
+                ("1. Find buyers who are in market now", "Find in-market buyers", "/use-cases/intent"),
+                ("2. Reach them on a number that connects", "Numbers that connect", "/use-cases/dialing"),
+                ("3. Sync it all to your CRM automatically", "Automatic CRM sync", "/integrations"),
+                ("Start free today", "Start free", "/signup"),
             ]))]),
         dict(brand="Acme Data", format="document", flags={"lead_form": True}, variants=[dict(
             body="Our 2026 benchmark: how 400 sales teams measure contact data quality. Free download.",
             headline="The 2026 Contact Data Benchmark", cta_text="Download",
-            assets=cards("li-acme-doc", [
+            assets=pages("li-acme-doc", [
                 "The 2026 Contact Data Benchmark",
                 "Chapter 1: Why bounce rates hide the real cost",
                 "Chapter 2: Measuring connect rates",
                 "Chapter 3: A scorecard you can use tomorrow",
-            ], kind="document_page", w=1080, h=1350))]),
+            ]))]),
         dict(brand="Acme Data", format="message", sub_platform="message", variants=[
             dict(body=("Hi there, quick question from the Acme Data team.\n"
                        "Would a free audit of your CRM's contact data be useful? We'll show you how many "
@@ -182,16 +194,18 @@ def linkedin_ads() -> list[dict]:
             body="Your buyers leave signals everywhere. Globex Leads catches them.",
             headline="See every signal", cta_text="Learn more",
             destination_url=landing("Globex Leads", "/signals"),
-            assets=cards("li-globex-carousel", [
-                "Website visits", "Hiring spikes", "Funding news",
+            assets=carousel("li-globex-carousel", "Globex Leads", [
+                ("Website visits", "Know who's on your site", None),
+                ("Hiring spikes", "Spot teams that are growing", None),
+                ("Funding news", "Reach newly funded accounts", None),
             ]))]),
         dict(brand="Globex Leads", format="document", flags={"lead_form": True}, variants=[dict(
             body="Free playbook: 12 outbound sequences that still work in 2026.",
             headline="The Outbound Playbook", cta_text="Download",
-            assets=cards("li-globex-doc", [
+            assets=pages("li-globex-doc", [
                 "The Outbound Playbook: 12 sequences",
                 "Sequence 1: The trigger-event opener",
-            ], kind="document_page", w=1080, h=1350))]),
+            ]))]),
         dict(brand="Globex Leads", format="image", flags={"lead_form": True}, variants=[dict(
             body="Get a free sample list of 25 accounts showing buying intent in your category.",
             headline="Your free intent sample", cta_text="Get sample",
@@ -226,7 +240,11 @@ def linkedin_ads() -> list[dict]:
             body="What 2,000 SaaS companies switched to this year.",
             headline="2026 tech adoption report", cta_text="Download",
             destination_url=landing("Initech Intel", "/reports/adoption"),
-            assets=cards("li-initech-carousel", ["CRM moves", "Data tools", "Sales engagement"]))]),
+            assets=carousel("li-initech-carousel", "Initech Intel", [
+                ("CRM moves", "Who switched CRMs", "/reports/adoption#crm"),
+                ("Data tools", "Data tool adoption", "/reports/adoption#data"),
+                ("Sales engagement", "Sales engagement trends", "/reports/adoption#engagement"),
+            ]))]),
         dict(brand="Initech Intel", format="message", sub_platform="message", variants=[dict(
             body="Hello from Initech Intel.\nWant a free list of accounts that just adopted your competitor's tool?",
             cta_text="Send my list", destination_url=landing("Initech Intel", "/free-list"))]),
@@ -264,7 +282,11 @@ def meta_ads() -> list[dict]:
             body="Everything your sales team needs, in one verified database.",
             headline="Acme Data", cta_text="Sign Up",
             destination_url=landing("Acme Data", "/signup", UTM_FB),
-            assets=cards("fb-acme-carousel", ["Direct dials", "Verified emails", "Org charts"]))]),
+            assets=carousel("fb-acme-carousel", "Acme Data", [
+                ("Direct dials", "Direct dials that connect", "/product/phone"),
+                ("Verified emails", "Emails that land", "/product/email"),
+                ("Org charts", "See the whole buying team", "/product/org-charts"),
+            ]))]),
         dict(brand="Acme Data", format="image", variants=[
             dict(body="Bounce rates over 5%? Your data is costing you meetings.",
                  headline="Fix your bounce rate", cta_text="Learn More",
@@ -300,8 +322,11 @@ def meta_ads() -> list[dict]:
             body="Our partners share the plays that work. Swipe for three.",
             headline="Plays from the field", cta_text="Learn More",
             destination_url=landing("Globex Leads", "/plays"),
-            assets=cards("fb-globex-carousel", ["Play 1: Job-change alerts", "Play 2: Funding triggers",
-                                                "Play 3: Competitor churn"]))]),
+            assets=carousel("fb-globex-carousel", "Globex Leads", [
+                ("Play 1: Job-change alerts", "Job-change alerts", "/plays/job-change"),
+                ("Play 2: Funding triggers", "Funding triggers", "/plays/funding"),
+                ("Play 3: Competitor churn", "Competitor churn", "/plays/churn"),
+            ]))]),
         dict(brand="Globex Leads", format="image", variants=[
             dict(body="50 free leads. No card needed.", headline="Start free", cta_text="Sign Up",
                  destination_url=landing("Globex Leads", "/free-leads"), assets=[img("fb-globex-mv-1", 1080, 1080)]),

@@ -34,6 +34,8 @@
         {
           "kind": "carousel_card",
           "source_url": "https://example.invalid/acme-demo/li-initech-carousel-1.jpg",
+          "headline": "Who switched CRMs",
+          "destination_url": "https://www.initech-intel.example/reports/adoption#crm",
           "position": 0,
           "width": 1080,
           "height": 1080,
@@ -44,6 +46,8 @@
         {
           "kind": "carousel_card",
           "source_url": "https://example.invalid/acme-demo/li-initech-carousel-2.jpg",
+          "headline": "Data tool adoption",
+          "destination_url": "https://www.initech-intel.example/reports/adoption#data",
           "position": 1,
           "width": 1080,
           "height": 1080,
@@ -54,6 +58,8 @@
         {
           "kind": "carousel_card",
           "source_url": "https://example.invalid/acme-demo/li-initech-carousel-3.jpg",
+          "headline": "Sales engagement trends",
+          "destination_url": "https://www.initech-intel.example/reports/adoption#engagement",
           "position": 2,
           "width": 1080,
           "height": 1080,

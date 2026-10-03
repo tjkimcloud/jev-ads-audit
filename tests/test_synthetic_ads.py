@@ -132,3 +132,9 @@ def test_only_fictional_hosts():
             for asset in v["assets"]:
                 assert asset["source_url"].startswith("https://example.invalid/")
         assert data["provenance"]["source"] == "synthetic"
+
+
+def test_carousel_cards_have_headlines_and_some_own_links(ads):
+    cards = [x for a in ads if a.format == "carousel" for v in a.variants for x in v.assets]
+    assert cards and all(c.kind == "carousel_card" and c.headline for c in cards)
+    assert any(c.destination_url for c in cards) and any(c.destination_url is None for c in cards)

@@ -160,3 +160,46 @@ def test_load_raw_ads_list_error_locations_include_the_index(tmp_path):
     with pytest.raises(ValidationError) as e:
         load_raw_ads(path)
     assert (1, "format") in _locs(e.value)
+
+
+@pytest.mark.parametrize("good", ["900001", "CR00000000000000000001", "obs-0001", "a.b_c-d", "A" * 128])
+def test_library_id_accepts_safe_ids(good):
+    assert RawAd.model_validate(_ad(library_id=good)).library_id == good
+
+
+@pytest.mark.parametrize("bad", ["a/b", "a\\b", "a#b", "a:b", "a..b", "..", ".hidden", "-x", "_x", "a b", "A" * 129, "é1"])
+def test_library_id_rejects_unsafe_ids(bad):
+    with pytest.raises(ValidationError) as e:
+        RawAd.model_validate(_ad(library_id=bad))
+    assert ("library_id",) in _locs(e.value)
+
+
+def test_duplicate_json_keys_rejected_naming_the_key(tmp_path):
+    from adsaudit.records import RawRecordError
+
+    path = tmp_path / "dup.json"
+    text = json.dumps(_ad())
+    path.write_text(text[:-1] + ', "format": "video"}')
+    with pytest.raises(RawRecordError, match="'format'"):
+        load_raw_ads(path)
+    nested = json.dumps(_ad()).replace('"name": "Acme Data"', '"name": "Acme Data", "name": "Other"')
+    path.write_text(nested)
+    with pytest.raises(RawRecordError, match="'name'"):
+        load_raw_ads(path)
+
+
+@pytest.mark.parametrize("text", ["{not json", '{"a": NaN}', "[1, 2"])
+def test_malformed_json_is_a_raw_record_error(tmp_path, text):
+    from adsaudit.records import RawRecordError
+
+    path = tmp_path / "bad.json"
+    path.write_text(text)
+    with pytest.raises(RawRecordError):
+        load_raw_ads(path)
+
+
+def test_carousel_cards_carry_headline_and_destination():
+    asset = RawAsset.model_validate(
+        {"kind": "carousel_card", "position": 0, "headline": " Card one ", "destination_url": "https://acme.example/1"}
+    )
+    assert asset.headline == "Card one" and asset.destination_url == "https://acme.example/1"

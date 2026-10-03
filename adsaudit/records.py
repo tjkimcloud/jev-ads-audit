@@ -5,7 +5,9 @@ the normalize stage validates and stores them. Every text field is untrusted ad 
 
 - strings are NFC-normalized and stripped; an empty string becomes None
 - any control character other than newline and tab is a validation error naming the field
-- unknown fields are errors at every level (`extra="forbid"`)
+- unknown fields are errors at every level (`extra="forbid"`), and so are duplicate JSON keys
+- `library_id` is a safe identifier (LIBRARY_ID_PATTERN, no ".."): it becomes part of record,
+  variant and asset IDs and of file names
 
 Validation errors carry field locations; callers report locations, never the offending values.
 """
@@ -13,12 +15,13 @@ Validation errors carry field locations; callers report locations, never the off
 from __future__ import annotations
 
 import json
+import re
 import unicodedata
 from datetime import date, datetime
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, TypeAdapter
+from pydantic import AfterValidator, BaseModel, BeforeValidator, ConfigDict, Field, TypeAdapter
 
 Platform = Literal["linkedin", "meta", "google", "chatgpt"]
 AdFormat = Literal[
@@ -29,6 +32,7 @@ AssetKind = Literal["image", "video", "carousel_card", "document_page", "logo"]
 Source = Literal["apify", "serpapi", "meta_api", "csv", "synthetic", "playwright"]
 
 _ALLOWED_CONTROLS = {"\n", "\t"}
+LIBRARY_ID_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 
 
 def _clean(value: Any) -> Any:
@@ -46,6 +50,22 @@ Text = Annotated[str | None, BeforeValidator(_clean)]
 
 RequiredText = Annotated[str, BeforeValidator(_clean)]
 """Cleaned text that must be non-empty (None after cleaning fails the `str` check)."""
+
+
+def _check_library_id(value: str) -> str:
+    if not LIBRARY_ID_PATTERN.match(value) or ".." in value:
+        raise ValueError(
+            "library_id must be 1-128 letters, digits, '.', '_' or '-', start with a letter or digit, "
+            "and not contain '..'"
+        )
+    return value
+
+
+LibraryId = Annotated[str, BeforeValidator(_clean), AfterValidator(_check_library_id)]
+
+
+class RawRecordError(ValueError):
+    """A raw file that isn't well-formed JSON (or repeats a key). The message never quotes values."""
 
 
 class _Strict(BaseModel):
@@ -74,6 +94,8 @@ class RawProvenance(_Strict):
 class RawAsset(_Strict):
     kind: AssetKind
     source_url: Text = None
+    headline: Text = None  # carousel card headline
+    destination_url: Text = None  # carousel card link, when cards link to different pages
     position: int = Field(ge=0)
     width: int | None = Field(default=None, ge=1)
     height: int | None = Field(default=None, ge=1)
@@ -95,7 +117,7 @@ class RawVariant(_Strict):
 
 class RawAd(_Strict):
     platform: Platform
-    library_id: RequiredText
+    library_id: LibraryId
     sub_platform: Text = None
     advertiser: RawAdvertiser
     library_url: Text = None
@@ -118,13 +140,39 @@ _ONE = TypeAdapter(RawAd)
 _MANY = TypeAdapter(list[RawAd])
 
 
+def _no_duplicate_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    out: dict[str, Any] = {}
+    for key, value in pairs:
+        if key in out:
+            raise RawRecordError(f"duplicate JSON key {key!r}")
+        out[key] = value
+    return out
+
+
+def _no_constants(name: str) -> Any:
+    raise RawRecordError(f"{name} is not valid JSON")
+
+
+def parse_raw_ads(data: bytes) -> list[RawAd]:
+    """Parse and validate one RawAd or a JSON list of them.
+
+    Raises RawRecordError for malformed JSON or a duplicate key, pydantic.ValidationError for
+    schema errors (for a list, error locations start with the item index).
+    """
+    try:
+        parsed = json.loads(data, object_pairs_hook=_no_duplicate_keys, parse_constant=_no_constants)
+    except json.JSONDecodeError as e:
+        raise RawRecordError(f"invalid JSON at line {e.lineno}, column {e.colno}: {e.msg}") from None
+    except UnicodeDecodeError:
+        raise RawRecordError("not UTF-8 text") from None
+    if isinstance(parsed, list):
+        return _MANY.validate_python(parsed)
+    return [_ONE.validate_python(parsed)]
+
+
 def load_raw_ads(path: Path) -> list[RawAd]:
-    """Read one RawAd or a JSON list of them. Raises pydantic.ValidationError (bad JSON included);
-    for a list, error locations start with the item index."""
-    data = Path(path).read_bytes()
-    if data.lstrip()[:1] == b"[":
-        return _MANY.validate_json(data)
-    return [_ONE.validate_json(data)]
+    """Read a raw file and parse it with parse_raw_ads."""
+    return parse_raw_ads(Path(path).read_bytes())
 
 
 def dump_raw_ad(ad: RawAd) -> str:

@@ -34,6 +34,8 @@
         {
           "kind": "document_page",
           "source_url": "https://example.invalid/acme-demo/li-acme-doc-1.jpg",
+          "headline": null,
+          "destination_url": null,
           "position": 0,
           "width": 1080,
           "height": 1350,
@@ -44,6 +46,8 @@
         {
           "kind": "document_page",
           "source_url": "https://example.invalid/acme-demo/li-acme-doc-2.jpg",
+          "headline": null,
+          "destination_url": null,
           "position": 1,
           "width": 1080,
           "height": 1350,
@@ -54,6 +58,8 @@
         {
           "kind": "document_page",
           "source_url": "https://example.invalid/acme-demo/li-acme-doc-3.jpg",
+          "headline": null,
+          "destination_url": null,
           "position": 2,
           "width": 1080,
           "height": 1350,
@@ -64,6 +70,8 @@
         {
           "kind": "document_page",
           "source_url": "https://example.invalid/acme-demo/li-acme-doc-4.jpg",
+          "headline": null,
+          "destination_url": null,
           "position": 3,
           "width": 1080,
           "height": 1350,

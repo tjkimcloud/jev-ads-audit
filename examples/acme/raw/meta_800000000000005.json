@@ -35,6 +35,8 @@
         {
           "kind": "video",
           "source_url": "https://example.invalid/acme-demo/fb-acme-story.mp4",
+          "headline": null,
+          "destination_url": null,
           "position": 0,
           "width": 1080,
           "height": 1920,

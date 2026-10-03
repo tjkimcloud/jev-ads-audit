@@ -53,7 +53,7 @@ def test_acme_raw_counts(setup):
     assert _count(conn, "variants") == n_variants
     assert _count(conn, "assets") == n_assets
     assert _count(conn, "advertisers") == n_advertisers
-    assert _count(conn, "failures") == 0
+    assert _count(conn, "failures") == 0 and report.failed == 0
     # Unverified workspace IDs are stored but flagged.
     assert "linkedin:globex-leads-ai" in report.unverified
     assert "meta:100000000000002" in report.unverified
@@ -205,3 +205,130 @@ def test_missing_raw_dir_is_a_user_error(setup, tmp_path):
     run_id = start_run(conn, ws.name, "competitor", {})
     with pytest.raises(UserError):
         normalize(conn, ws, tmp_path / "nope", run_id, ws_root=root)
+
+
+def _edit_raw(raw: Path, name: str, change) -> None:
+    path = raw / name
+    data = json.loads(path.read_text())
+    change(data)
+    path.write_text(json.dumps(data))
+
+
+def test_variants_and_assets_carry_last_observed_run(setup):
+    ws, root, raw, conn = setup
+    _run(conn, ws, raw, root)
+    _edit_raw(raw, "meta_800000000000004.json", lambda d: d.update(variants=d["variants"][:1]))  # 3 -> 1 version
+    run2, _ = _run(conn, ws, raw, root)
+    current = conn.execute(
+        "SELECT v.variant_id FROM variants v JOIN ads a USING (record_id) "
+        "WHERE a.record_id = 'meta:800000000000004' AND v.last_observed_run = a.last_observed_run"
+    ).fetchall()
+    assert [r[0] for r in current] == ["meta:800000000000004#v0"]
+    assert conn.execute(
+        "SELECT COUNT(*) FROM variants WHERE record_id = 'meta:800000000000004'"
+    ).fetchone()[0] == 3  # never deleted
+    stale = conn.execute(
+        "SELECT COUNT(*) FROM assets WHERE record_id = 'meta:800000000000004' AND last_observed_run != ?", (run2,)
+    ).fetchone()[0]
+    assert stale == 2
+    assert conn.execute("SELECT COUNT(*) FROM variants WHERE last_observed_run IS NULL").fetchone()[0] == 0
+
+
+def test_none_never_wipes_and_older_observations_dont_overwrite(setup):
+    ws, root, raw, conn = setup
+    run1, _ = _run(conn, ws, raw, root)
+    _edit_raw(raw, "linkedin_700000001.json", lambda d: d.update(still_active=None, sub_platform=None))
+    _run(conn, ws, raw, root)
+    ad = conn.execute("SELECT still_active, sub_platform FROM ads WHERE record_id='linkedin:700000001'").fetchone()
+    assert tuple(ad) == (1, "feed")
+
+    def older(d):
+        d["provenance"]["collected_at"] = "2026-09-01T00:00:00Z"
+        d["variants"][0]["body"] = "Old copy from an earlier snapshot"
+        d["first_seen"] = "2025-01-01"
+        d["still_active"] = False
+
+    _edit_raw(raw, "linkedin_700000001.json", older)
+    before = conn.execute("SELECT last_observed_run FROM ads WHERE record_id='linkedin:700000001'").fetchone()[0]
+    _, report = _run(conn, ws, raw, root)
+    ad = conn.execute("SELECT * FROM ads WHERE record_id='linkedin:700000001'").fetchone()
+    assert ad["first_seen"] == "2025-01-01"  # dates still merge
+    assert ad["still_active"] == 1 and ad["last_observed_run"] == before
+    body = conn.execute("SELECT body FROM variants WHERE variant_id='linkedin:700000001#v0'").fetchone()[0]
+    assert body.startswith("Your reps waste hours")
+    assert report.updated == report.read
+
+
+def test_changed_source_url_resets_media_columns(setup):
+    ws, root, raw, conn = setup
+    _run(conn, ws, raw, root)
+    aid = "linkedin:700000001#v0/a0"
+    conn.execute(
+        "UPDATE assets SET path='media/x.jpg', thumb_path='t', sha256='s', phash='p', vision_desc='{}', "
+        "vision_model='m', vision_version='1', code_features='{}' WHERE asset_id = ?", (aid,)
+    )
+
+    def new_image(d):
+        d["variants"][0]["assets"][0]["source_url"] = "https://example.invalid/acme-demo/new.jpg"
+        d["variants"][0]["assets"][0]["ocr_text"] = None
+
+    _edit_raw(raw, "linkedin_700000001.json", new_image)
+    _run(conn, ws, raw, root)
+    row = conn.execute("SELECT * FROM assets WHERE asset_id = ?", (aid,)).fetchone()
+    for col in ("path", "thumb_path", "sha256", "phash", "vision_desc", "vision_model", "vision_version",
+                "code_features", "ocr_text"):
+        assert row[col] is None, col
+    assert row["source_url"].endswith("/new.jpg")
+
+
+def test_carousel_card_fields_stored(setup):
+    ws, root, raw, conn = setup
+    _run(conn, ws, raw, root)
+    cards = conn.execute(
+        "SELECT card_headline, card_destination_url FROM assets WHERE kind = 'carousel_card' ORDER BY asset_id"
+    ).fetchall()
+    assert cards and all(c["card_headline"] for c in cards)
+    assert any(c["card_destination_url"] for c in cards)
+
+
+def test_symlinks_and_outside_files_are_skipped(setup, tmp_path):
+    ws, root, raw, conn = setup
+    outside = tmp_path / "outside.json"
+    shutil.copy(raw / "linkedin_700000001.json", outside)
+    (raw / "zz_link.json").symlink_to(outside)
+    (raw / "zz_dir.json").mkdir()
+    run_id, report = _run(conn, ws, raw, root)
+    assert report.failed == 2
+    records = {r[0] for r in conn.execute("SELECT record FROM failures WHERE run_id = ?", (run_id,))}
+    assert records == {"zz_link.json", "zz_dir.json"}
+
+
+def test_oversized_file_is_skipped(setup, monkeypatch):
+    from adsaudit.stages import normalize as mod
+
+    ws, root, raw, conn = setup
+    monkeypatch.setattr(mod, "MAX_RAW_BYTES", 500)
+    run_id, report = _run(conn, ws, raw, root)
+    assert report.failed == report.files and report.inserted == 0
+    errors = {r[0] for r in conn.execute("SELECT error FROM failures WHERE run_id = ?", (run_id,))}
+    assert all("larger than" in e for e in errors)
+
+
+def test_duplicate_keys_are_invalid(setup):
+    ws, root, raw, conn = setup
+    text = (raw / "linkedin_700000001.json").read_text()
+    (raw / "zz_dup.json").write_text(text.replace('"format": "image",', '"format": "image",\n  "format": "video",', 1))
+    run_id, report = _run(conn, ws, raw, root)
+    assert report.invalid == 1
+    err = conn.execute("SELECT error FROM failures WHERE record = 'zz_dup.json'").fetchone()[0]
+    assert "duplicate JSON key 'format'" in err
+
+
+def test_archive_conflict_counts_as_failed(setup):
+    ws, root, raw, conn = setup
+    run_id = start_run(conn, ws.name, "competitor", {})
+    archive = root / "raw" / run_id
+    archive.mkdir(parents=True)
+    (archive / "linkedin_700000001.json").write_text("different bytes")
+    report = normalize(conn, ws, raw, run_id, ws_root=root)
+    assert report.failed == 1 and report.inserted == report.read - 1

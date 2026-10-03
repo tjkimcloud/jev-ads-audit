@@ -35,6 +35,8 @@
         {
           "kind": "image",
           "source_url": "https://example.invalid/acme-demo/fb-globex-leadgen.jpg",
+          "headline": null,
+          "destination_url": null,
           "position": 0,
           "width": 1080,
           "height": 1080,

@@ -34,6 +34,8 @@
         {
           "kind": "image",
           "source_url": "https://example.invalid/acme-demo/li-acme-1.jpg",
+          "headline": null,
+          "destination_url": null,
           "position": 0,
           "width": 1200,
           "height": 627,

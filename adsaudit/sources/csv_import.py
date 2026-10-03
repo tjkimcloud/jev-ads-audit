@@ -87,11 +87,19 @@ def _problems(exc: ValidationError, row_numbers: list[int]) -> list[str]:
     return out
 
 
-def _filename(platform: str, library_id: str) -> str:
-    safe = _UNSAFE.sub("_", library_id).lstrip(".") or "ad"
-    if safe != library_id:
-        safe += "-" + hashlib.sha256(library_id.encode("utf-8")).hexdigest()[:8]
-    return f"{platform}_{safe}.json"
+def _filenames(platform: str, library_ids: list[str]) -> dict[str, str]:
+    """A file name per library ID. IDs that would collide on a case-insensitive filesystem
+    (macOS, Windows), e.g. "ABC" and "abc", all get a hash suffix, so no file overwrites another."""
+    safe = {lid: _UNSAFE.sub("_", lid).lstrip(".") or "ad" for lid in library_ids}
+    folded: dict[str, int] = {}
+    for name in safe.values():
+        folded[name.casefold()] = folded.get(name.casefold(), 0) + 1
+    out = {}
+    for lid, name in safe.items():
+        if name != lid or folded[name.casefold()] > 1:
+            name += "-" + hashlib.sha256(lid.encode("utf-8")).hexdigest()[:8]
+        out[lid] = f"{platform}_{name}.json"
+    return out
 
 
 def csv_to_raw(csv_path: Path, platform: str, out_dir: Path, *, collected_at: str | None = None) -> int:
@@ -137,6 +145,7 @@ def csv_to_raw(csv_path: Path, platform: str, out_dir: Path, *, collected_at: st
         raise UserError(f"{csv_path.name} has invalid rows:\n  " + "\n  ".join(shown))
 
     out_dir.mkdir(parents=True, exist_ok=True)
+    names = _filenames(platform, [ad.library_id for ad in records])
     for ad in records:
-        (out_dir / _filename(platform, ad.library_id)).write_text(dump_raw_ad(ad), encoding="utf-8", newline="\n")
+        (out_dir / names[ad.library_id]).write_text(dump_raw_ad(ad), encoding="utf-8", newline="\n")
     return len(records)

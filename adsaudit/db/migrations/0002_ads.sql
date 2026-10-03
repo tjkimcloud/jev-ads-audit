@@ -1,6 +1,10 @@
 -- B1 tables: advertisers, ads and their variants/assets, landing pages, the elements Jev sees,
 -- Jev's judgments and human reviews. Media and page columns stay NULL until media/page stages
 -- exist. Rows are never deleted by the pipeline; stages upsert.
+--
+-- "Current" rows: variants and assets are never deleted, so a variant or asset that a later
+-- observation no longer shows stays in the table. The current ones are those whose
+-- last_observed_run equals their ad's last_observed_run.
 
 CREATE TABLE advertisers (
     brand       TEXT NOT NULL,
@@ -37,6 +41,7 @@ CREATE TABLE ads (
     last_observed_run      TEXT REFERENCES runs(run_id),
     raw_path               TEXT,
     raw_sha256             TEXT,
+    last_collected_at      TEXT,  -- provenance.collected_at (UTC ISO) of the observation the fields come from
     FOREIGN KEY (platform, advertiser_platform_id) REFERENCES advertisers(platform, platform_id)
 );
 
@@ -52,6 +57,7 @@ CREATE TABLE variants (
     destination_url_raw   TEXT,
     destination_url_clean TEXT,
     primary_text_cutoff   INTEGER,  -- char index of the "see more" point, or NULL
+    last_observed_run     TEXT REFERENCES runs(run_id),
     UNIQUE (record_id, version_index)
 );
 
@@ -62,6 +68,8 @@ CREATE TABLE assets (
     kind           TEXT NOT NULL CHECK (kind IN ('image', 'video', 'carousel_card', 'document_page', 'logo')),
     position       INTEGER NOT NULL,
     source_url     TEXT,
+    card_headline        TEXT,  -- carousel card headline
+    card_destination_url TEXT,  -- carousel card link, when it differs per card
     path           TEXT,
     thumb_path     TEXT,
     sha256         TEXT,
@@ -75,7 +83,8 @@ CREATE TABLE assets (
     vision_desc    TEXT,  -- JSON (spec 3.1 format)
     vision_model   TEXT,
     vision_version TEXT,
-    code_features  TEXT   -- JSON
+    code_features  TEXT,  -- JSON
+    last_observed_run TEXT REFERENCES runs(run_id)
 );
 
 CREATE TABLE pages (
@@ -99,11 +108,12 @@ CREATE TABLE pages (
 );
 
 CREATE TABLE ad_pages (
+    ad_page_id INTEGER PRIMARY KEY,
     record_id  TEXT NOT NULL REFERENCES ads(record_id),
     variant_id TEXT NOT NULL REFERENCES variants(variant_id),
-    page_id    TEXT REFERENCES pages(page_id),  -- NULL when link_kind = 'none'
-    link_kind  TEXT NOT NULL CHECK (link_kind IN ('destination', 'lead_form', 'none')),
-    PRIMARY KEY (variant_id, link_kind)
+    asset_id   TEXT REFERENCES assets(asset_id),  -- a carousel card's own link; NULL for the variant's link
+    page_id    TEXT REFERENCES pages(page_id),    -- NULL when link_kind = 'none'
+    link_kind  TEXT NOT NULL CHECK (link_kind IN ('destination', 'lead_form', 'none'))
 );
 
 CREATE TABLE elements (
@@ -119,6 +129,9 @@ CREATE TABLE elements (
     PRIMARY KEY (unit_id, element)
 );
 
+-- A judgment is tied to the exact content Jev saw: state_sha256 is the element's payload_sha256
+-- at judging time. The current judgment for an element is the one whose state_sha256 equals the
+-- element's payload_sha256; judgments with other hashes are history from earlier content.
 CREATE TABLE judgments (
     judgment_id   INTEGER PRIMARY KEY,
     unit_id       TEXT NOT NULL,
@@ -130,7 +143,7 @@ CREATE TABLE judgments (
     answer        TEXT,  -- JSON
     probabilities TEXT,  -- JSON
     confidence    REAL,
-    state_sha256  TEXT,
+    state_sha256  TEXT NOT NULL,
     input_tokens  INTEGER,
     cost_usd      REAL,
     latency_ms    INTEGER,
@@ -138,7 +151,7 @@ CREATE TABLE judgments (
     routed_to     TEXT NOT NULL DEFAULT 'none' CHECK (routed_to IN ('none', 'claude', 'human')),
     run_id        TEXT REFERENCES runs(run_id),
     at            TEXT NOT NULL,
-    UNIQUE (unit_id, element, question_id, pack_version, model),
+    UNIQUE (unit_id, element, question_id, pack_version, model, state_sha256),
     FOREIGN KEY (unit_id, element) REFERENCES elements(unit_id, element)
 );
 
@@ -156,15 +169,20 @@ CREATE INDEX idx_ads_advertiser ON ads(platform, advertiser_platform_id);
 CREATE INDEX idx_ads_first_run ON ads(first_observed_run);
 CREATE INDEX idx_ads_last_run ON ads(last_observed_run);
 CREATE INDEX idx_variants_record ON variants(record_id);
+CREATE INDEX idx_variants_last_run ON variants(last_observed_run);
 CREATE INDEX idx_assets_record ON assets(record_id);
 CREATE INDEX idx_assets_variant ON assets(variant_id);
+CREATE INDEX idx_assets_last_run ON assets(last_observed_run);
 CREATE INDEX idx_pages_run ON pages(run_id);
 CREATE INDEX idx_pages_clean_url ON pages(clean_url);
+CREATE UNIQUE INDEX idx_ad_pages_link ON ad_pages(variant_id, link_kind, COALESCE(asset_id, ''));
 CREATE INDEX idx_ad_pages_record ON ad_pages(record_id);
+CREATE INDEX idx_ad_pages_asset ON ad_pages(asset_id);
 CREATE INDEX idx_ad_pages_page ON ad_pages(page_id);
 CREATE INDEX idx_elements_record ON elements(record_id);
 CREATE INDEX idx_elements_variant ON elements(variant_id);
 CREATE INDEX idx_judgments_question ON judgments(question_id);
 CREATE INDEX idx_judgments_confidence ON judgments(confidence);
+CREATE INDEX idx_judgments_routed ON judgments(routed_to);
 CREATE INDEX idx_judgments_run ON judgments(run_id);
 CREATE INDEX idx_reviews_judgment ON reviews(judgment_id);

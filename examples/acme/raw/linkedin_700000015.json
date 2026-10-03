@@ -34,6 +34,8 @@
         {
           "kind": "document_page",
           "source_url": "https://example.invalid/acme-demo/li-globex-doc-1.jpg",
+          "headline": null,
+          "destination_url": null,
           "position": 0,
           "width": 1080,
           "height": 1350,
@@ -44,6 +46,8 @@
         {
           "kind": "document_page",
           "source_url": "https://example.invalid/acme-demo/li-globex-doc-2.jpg",
+          "headline": null,
+          "destination_url": null,
           "position": 1,
           "width": 1080,
           "height": 1350,

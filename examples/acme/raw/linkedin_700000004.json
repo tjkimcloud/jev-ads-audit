@@ -34,6 +34,8 @@
         {
           "kind": "carousel_card",
           "source_url": "https://example.invalid/acme-demo/li-acme-carousel-1.jpg",
+          "headline": "Find in-market buyers",
+          "destination_url": "https://www.acme-data.example/use-cases/intent",
           "position": 0,
           "width": 1080,
           "height": 1080,
@@ -44,6 +46,8 @@
         {
           "kind": "carousel_card",
           "source_url": "https://example.invalid/acme-demo/li-acme-carousel-2.jpg",
+          "headline": "Numbers that connect",
+          "destination_url": "https://www.acme-data.example/use-cases/dialing",
           "position": 1,
           "width": 1080,
           "height": 1080,
@@ -54,6 +58,8 @@
         {
           "kind": "carousel_card",
           "source_url": "https://example.invalid/acme-demo/li-acme-carousel-3.jpg",
+          "headline": "Automatic CRM sync",
+          "destination_url": "https://www.acme-data.example/integrations",
           "position": 2,
           "width": 1080,
           "height": 1080,
@@ -64,6 +70,8 @@
         {
           "kind": "carousel_card",
           "source_url": "https://example.invalid/acme-demo/li-acme-carousel-4.jpg",
+          "headline": "Start free",
+          "destination_url": "https://www.acme-data.example/signup",
           "position": 3,
           "width": 1080,
           "height": 1080,

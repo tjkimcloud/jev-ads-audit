@@ -121,12 +121,21 @@ def test_not_utf8(tmp_path):
         csv_to_raw(path, "linkedin", tmp_path / "out")
 
 
-def test_awkward_library_ids_get_safe_unique_filenames(tmp_path):
-    rows = [_row(library_id="a/b"), _row(library_id="a_b"), _row(library_id="../x")]
+def test_unsafe_library_ids_are_rejected(tmp_path):
+    rows = [_row(library_id="a/b"), _row(library_id="../x")]
+    with pytest.raises(UserError, match="row 2: library_id") as e:
+        csv_to_raw(_write(tmp_path / "ids.csv", rows), "google", tmp_path / "out")
+    assert "row 3: library_id" in str(e.value)
+
+
+def test_case_only_collisions_get_distinct_filenames(tmp_path):
+    rows = [_row(library_id="ABC"), _row(library_id="abc"), _row(library_id="xyz")]
     assert csv_to_raw(_write(tmp_path / "ids.csv", rows), "google", tmp_path / "out") == 3
-    names = [p.name for p in (tmp_path / "out").iterdir()]
-    assert len(names) == 3 and all("/" not in n and not n.startswith(".") for n in names)
-    assert set(_ads(tmp_path / "out")) == {"a/b", "a_b", "../x"}
+    names = sorted(p.name for p in (tmp_path / "out").iterdir())
+    assert len({n.casefold() for n in names}) == 3
+    assert "google_xyz.json" in names
+    assert all(n.startswith(("google_ABC-", "google_abc-")) for n in names if n != "google_xyz.json")
+    assert set(_ads(tmp_path / "out")) == {"ABC", "abc", "xyz"}
 
 
 def test_import_then_normalize(tmp_path):
