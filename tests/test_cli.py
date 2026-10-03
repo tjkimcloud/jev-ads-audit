@@ -90,6 +90,17 @@ def test_estimate_on_acme_copy(capsys, ws):
     assert not (ws / "audit.db").exists()
 
 
+def test_estimate_lists_brands_without_ids_and_unknown_provider_is_user_error(capsys, ws):
+    code, out, err = run(capsys, "-w", str(ws), "estimate")
+    assert code == 0, err
+    assert "No chatgpt ID (not counted): Acme Data, Globex Leads, Initech Intel" in out
+    assert "No meta ID (not counted): Initech Intel" in out
+    _edit(ws, "google: serpapi", "google: scrapezilla")
+    code, _, err = run(capsys, "-w", str(ws), "estimate")
+    assert code == 2
+    assert "providers.google" in err and "scrapezilla" in err
+
+
 def test_estimate_pilot(capsys, ws):
     code, out, err = run(capsys, "-w", str(ws), "estimate", "--pilot")
     assert code == 0, err

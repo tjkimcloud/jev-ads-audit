@@ -179,6 +179,8 @@ def cmd_estimate(args: argparse.Namespace, out: Console) -> int:
     _say(out, "Ads by channel: " + ", ".join(f"{ch} {n}" for ch, n in est.ads_by_channel.items()))
     for note in est.assumptions_used:
         _say(out, f"Assumption: {note}")
+    for channel, names in est.brands_without_ids.items():
+        _say(out, f"No {channel} ID (not counted): {', '.join(names)}")
     for provider in est.uncapped:
         _say(out, f"warning: no per-run cap: {provider}")
     for key in est.unknown_budget_keys:

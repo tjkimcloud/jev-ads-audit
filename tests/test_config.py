@@ -249,3 +249,15 @@ def test_duplicate_brand_names_rejected(tmp_path):
     with pytest.raises(WorkspaceConfigError) as exc:
         load_workspace(_write(tmp_path, text))
     assert "duplicate brand names" in str(exc.value)
+
+
+@pytest.mark.parametrize("given, expected", [(["us", " GB "], ["US", "GB"]), (["eu", "De"], ["EU", "DE"])])
+def test_regions_are_normalized(tmp_path, given, expected):
+    ws = load_workspace(_write(tmp_path, MINIMAL + f"regions: {given}\n"))
+    assert ws.regions == expected
+
+
+@pytest.mark.parametrize("bad", ["USA", "U", "Europe", "1A", "U.S."])
+def test_regions_must_be_two_letter_codes_or_eu(tmp_path, bad):
+    with pytest.raises(WorkspaceConfigError, match="regions"):
+        load_workspace(_write(tmp_path, MINIMAL + f"regions: [US, '{bad}']\n"))
