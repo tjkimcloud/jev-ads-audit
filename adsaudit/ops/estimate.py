@@ -13,6 +13,7 @@ from types import MappingProxyType
 from typing import Literal
 
 from adsaudit.config.schema import Channel, ChannelSampling, Workspace
+from adsaudit.errors import UserError
 from adsaudit.ops.prices import PRICES
 
 
@@ -41,6 +42,10 @@ COLLECT_PRICE = {
 }
 
 Mode = Literal["pilot", "full"]
+
+
+class EstimateConfigError(UserError):
+    """The workspace (or the requested mode) can't be estimated as configured."""
 
 
 @dataclass(frozen=True)
@@ -72,7 +77,7 @@ class Estimate:
 def _check_all_sampling(channel: Channel, sampling: ChannelSampling) -> None:
     # Checked for both modes so a pilot run can't hide a "full" value that would fail later.
     if channel != Channel.META and "all" in (sampling.pilot_per_brand, sampling.full_per_brand):
-        raise ValueError(f"set an explicit count for {channel.value} until the pilot measures volume")
+        raise EstimateConfigError(f"set an explicit count for {channel.value} until the pilot measures volume")
 
 
 def _ads_per_brand(sampling: ChannelSampling, mode: Mode) -> tuple[int, bool]:
@@ -89,7 +94,7 @@ def _ceil(x: float) -> int:
 
 def estimate(ws: Workspace, mode: Mode = "full") -> Estimate:
     if mode not in ("pilot", "full"):
-        raise ValueError(f"mode must be 'pilot' or 'full', got {mode!r}")
+        raise EstimateConfigError(f"mode must be 'pilot' or 'full', got {mode!r}")
     raw_units: dict[str, float] = {}
 
     def add(price_key: str, units: float) -> None:

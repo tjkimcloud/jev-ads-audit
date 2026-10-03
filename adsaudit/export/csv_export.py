@@ -6,12 +6,19 @@
 - Ad copy and error text are untrusted: string cells that a spreadsheet would read as a
   formula are prefixed with an apostrophe. Numbers are left alone.
 - All tables are read inside one read transaction, so the files are a consistent snapshot.
+- Table names are made filename-safe; names that then collide (ignoring case, as macOS and
+  Windows do) get a -N suffix. A failed export removes its partial folder.
+
+Spreadsheet caveats: a guarded cell shows its leading apostrophe in some apps. Numeric-looking
+text such as long platform IDs may be reformatted by the app on open (scientific notation,
+lost leading zeros); import the column as text when the exact value matters.
 """
 
 from __future__ import annotations
 
 import csv
 import re
+import shutil
 import sqlite3
 from datetime import UTC, datetime
 from pathlib import Path
@@ -55,21 +62,40 @@ def _new_folder(exports_root: Path) -> Path:
     raise FileExistsError(f"too many exports in {exports_root} for {stamp}")
 
 
+def _filenames(tables: list[str]) -> dict[str, str]:
+    """table -> unique, filename-safe stem (unique ignoring case)."""
+    taken: set[str] = set()
+    out = {}
+    for table in tables:
+        base = _UNSAFE_FILENAME.sub("_", table).lstrip(".") or "table"
+        stem, n = base, 0
+        while stem.casefold() in taken:
+            n += 1
+            stem = f"{base}-{n}"
+        taken.add(stem.casefold())
+        out[table] = stem
+    return out
+
+
 def export_csv(conn: sqlite3.Connection, exports_root: Path) -> Path:
     """Write <exports_root>/<UTC timestamp>/<table>.csv for every table. Returns the folder."""
     folder = _new_folder(Path(exports_root))
-    conn.execute("BEGIN")  # deferred: the snapshot is taken at the first read below
     try:
-        for table in _tables(conn):
-            cur = conn.execute(f"SELECT * FROM {_quote_ident(table)}")
-            header = [d[0] for d in cur.description]
-            filename = _UNSAFE_FILENAME.sub("_", table).lstrip(".") or "table"
-            with (folder / f"{filename}.csv").open("w", encoding="utf-8-sig", newline="") as f:
-                writer = csv.writer(f)
-                writer.writerow([guard_cell(h) for h in header])
-                for row in cur:
-                    writer.writerow([guard_cell(v) for v in row])
-    finally:
-        if conn.in_transaction:
-            conn.execute("COMMIT")
+        conn.execute("BEGIN")  # deferred: the snapshot is taken at the first read below
+        try:
+            tables = _tables(conn)
+            for table, stem in _filenames(tables).items():
+                cur = conn.execute(f"SELECT * FROM {_quote_ident(table)}")
+                header = [d[0] for d in cur.description]
+                with (folder / f"{stem}.csv").open("w", encoding="utf-8-sig", newline="") as f:
+                    writer = csv.writer(f)
+                    writer.writerow([guard_cell(h) for h in header])
+                    for row in cur:
+                        writer.writerow([guard_cell(v) for v in row])
+        finally:
+            if conn.in_transaction:
+                conn.execute("COMMIT")
+    except BaseException:
+        shutil.rmtree(folder, ignore_errors=True)
+        raise
     return folder

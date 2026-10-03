@@ -7,6 +7,7 @@ import pytest
 
 from adsaudit import cli
 from adsaudit.db.connection import database
+from adsaudit.export import csv_export
 from adsaudit.export.csv_export import export_csv, guard_cell
 from adsaudit.ops.costs import record_cost
 from adsaudit.ops.failures import record_failure
@@ -112,18 +113,94 @@ def test_new_tables_export_automatically(conn, tmp_path):
     assert _read(folder / "ad copy.csv") == [["id", "body"], ["1", "'@mention us"]]
 
 
-def test_cli_export(capsys, tmp_path, monkeypatch):
+def test_failed_export_removes_partial_folder(conn, tmp_path, monkeypatch):
+    run_id = start_run(conn, "acme-demo", "competitor", {})
+    record_failure(conn, run_id, "media", "HTTP 403", "skipped")
+    calls = {"n": 0}
+    real = csv_export.guard_cell
+
+    def flaky(value):
+        calls["n"] += 1
+        if calls["n"] > 20:
+            raise RuntimeError("disk full")
+        return real(value)
+
+    monkeypatch.setattr(csv_export, "guard_cell", flaky)
+    with pytest.raises(RuntimeError, match="disk full"):
+        export_csv(conn, tmp_path / "exports")
+    assert list((tmp_path / "exports").iterdir()) == []
+    assert not conn.in_transaction
+
+
+def test_filename_collisions_get_suffixes(conn, tmp_path):
+    for name in ("ad_copy", "ad/copy", "AD?COPY"):
+        conn.execute(f'CREATE TABLE "{name}" (n INTEGER)')
+        conn.execute(f'INSERT INTO "{name}" VALUES (?)', (len(name) + ord(name[2]),))
+    folder = export_csv(conn, tmp_path / "exports")
+    stems = sorted(p.stem for p in folder.glob("*.csv") if p.stem.lower().startswith("ad"))
+    assert len({s.lower() for s in stems}) == 3
+    assert stems == ["AD_COPY", "ad_copy-1", "ad_copy-2"]
+    values = {_read(folder / f"{s}.csv")[1][0] for s in stems}
+    assert len(values) == 3
+
+
+@pytest.fixture
+def cli_ws(tmp_path, monkeypatch):
     monkeypatch.delenv("ADSAUDIT_WORKSPACE", raising=False)
     monkeypatch.chdir(tmp_path)
     ws = tmp_path / "acme"
     shutil.copytree(ACME, ws)
-    code = cli.main(["-w", str(ws), "export", "--csv"])
+    return ws
+
+
+def _cli(capsys, *argv):
+    code = cli.main(list(argv))
     out, err = capsys.readouterr()
+    return code, out, err
+
+
+def test_cli_export(capsys, cli_ws):
+    assert _cli(capsys, "-w", str(cli_ws), "status")[0] == 0
+    code, out, err = _cli(capsys, "-w", str(cli_ws), "export", "--csv")
     assert code == 0, err
     folder = Path(out.strip().splitlines()[-1])
     assert folder.is_dir()
-    assert folder.parent == ws / "exports"
+    assert folder.parent == cli_ws / "exports"
     assert {p.stem for p in folder.glob("*.csv")} == TABLES
+
+
+def test_cli_export_refuses_without_database(capsys, cli_ws):
+    code, _, err = _cli(capsys, "-w", str(cli_ws), "export", "--csv")
+    assert code == 2
+    assert err.strip() == (
+        f"error: no database yet at {cli_ws / 'audit.db'}; run a command that records data first"
+    )
+    assert not (cli_ws / "audit.db").exists()
+    assert not (cli_ws / "exports").exists()
+
+
+def test_cli_export_when_exports_is_a_file(capsys, cli_ws):
+    _cli(capsys, "-w", str(cli_ws), "status")
+    (cli_ws / "exports").write_text("not a folder")
+    code, _, err = _cli(capsys, "-w", str(cli_ws), "export", "--csv")
+    assert code == 2
+    assert err.startswith("error: File exists: ") or err.startswith("error: Not a directory: ")
+    assert str(cli_ws / "exports") in err
+    assert "Traceback" not in err
+
+
+def test_cli_export_into_read_only_exports_dir(capsys, cli_ws):
+    _cli(capsys, "-w", str(cli_ws), "status")
+    exports = cli_ws / "exports"
+    exports.mkdir()
+    exports.chmod(0o500)
+    try:
+        code, _, err = _cli(capsys, "-w", str(cli_ws), "export", "--csv")
+    finally:
+        exports.chmod(0o700)
+    assert code == 2
+    assert err.startswith("error: Permission denied: ")
+    assert str(exports) in err
 
 
 def test_cli_export_requires_csv_flag(capsys, tmp_path, monkeypatch):
@@ -132,3 +209,11 @@ def test_cli_export_requires_csv_flag(capsys, tmp_path, monkeypatch):
         cli.main(["-w", str(tmp_path), "export"])
     assert exc.value.code == 2
     assert "--csv" in capsys.readouterr().err
+
+
+def test_export_help_mentions_spreadsheet_caveats(capsys):
+    with pytest.raises(SystemExit):
+        cli.main(["export", "--help"])
+    help_text = " ".join(capsys.readouterr().out.split())
+    assert "apostrophe" in help_text
+    assert "reformat" in help_text

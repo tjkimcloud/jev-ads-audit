@@ -19,3 +19,6 @@ dist/
 build/
 *.egg-info/
 .DS_Store
+
+# CSV exports land inside workspaces; never commit one, even from examples/
+exports/

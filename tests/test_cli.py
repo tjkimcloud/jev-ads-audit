@@ -1,6 +1,7 @@
 import shutil
 import sqlite3
 from contextlib import closing
+from importlib import resources
 from pathlib import Path
 
 import pytest
@@ -164,19 +165,52 @@ def test_init_creates_workspace_then_refuses(capsys, tmp_path):
     code, out, err = run(capsys, "init", "client-x")
     assert code == 0, err
     created = tmp_path / "workspaces" / "client-x" / "workspace.yaml"
-    assert created.read_text() == (ACME / "workspace.yaml").read_text()
+    text = created.read_text()
+    assert 'name: "client-x"' in text
+    assert "acme-demo" not in text
+    assert text.startswith("# Fictional example workspace.")  # template comments preserved
     assert "client-x" in out
     code, _, err = run(capsys, "init", "client-x")
     assert code == 2
     assert "already exists" in err
 
 
+def test_init_name_shows_in_status(capsys, tmp_path):
+    code, _, err = run(capsys, "init", "bar")
+    assert code == 0, err
+    code, out, err = run(capsys, "-w", str(tmp_path / "workspaces" / "bar"), "status")
+    assert code == 0, err
+    assert "Workspace: bar" in out
+
+
+def test_init_quotes_yaml_lookalike_names(capsys, tmp_path):
+    for name in ("123", "true", "null"):
+        code, _, err = run(capsys, "init", name)
+        assert code == 0, err
+
+
+def test_packaged_template_matches_acme_example():
+    packaged = resources.files("adsaudit.templates").joinpath("workspace.yaml").read_bytes()
+    assert packaged == (ACME / "workspace.yaml").read_bytes()
+
+
 def test_init_with_template(capsys, tmp_path):
+    template = tmp_path / "tpl.yaml"
+    template.write_text((ACME / "workspace.yaml").read_text().replace("Globex Leads", "Hooli Data"))
+    code, _, err = run(capsys, "init", "client-y", "--template", str(template))
+    assert code == 0, err
+    text = (tmp_path / "workspaces" / "client-y" / "workspace.yaml").read_text()
+    assert "Hooli Data" in text
+    assert 'name: "client-y"' in text
+
+
+def test_init_invalid_template_removes_folder(capsys, tmp_path):
     template = tmp_path / "tpl.yaml"
     template.write_text("name: from-template\n")
     code, _, err = run(capsys, "init", "client-y", "--template", str(template))
-    assert code == 0, err
-    assert (tmp_path / "workspaces" / "client-y" / "workspace.yaml").read_text() == "name: from-template\n"
+    assert code == 2
+    assert err.startswith("error: ")
+    assert not (tmp_path / "workspaces" / "client-y").exists()
 
 
 def test_init_missing_template(capsys, tmp_path):
@@ -185,11 +219,53 @@ def test_init_missing_template(capsys, tmp_path):
     assert not (tmp_path / "workspaces" / "client-z").exists()
 
 
-@pytest.mark.parametrize("name", ["../escape", "a/b", ".hidden", ""])
+@pytest.mark.parametrize(
+    "name", ["../escape", "a/b", ".hidden", "", "CON", "nul", "Aux", "prn", "com1", "LPT9"]
+)
 def test_init_rejects_unsafe_names(capsys, tmp_path, name):
     code, _, err = run(capsys, "init", name)
     assert code == 2
     assert not (tmp_path / "escape").exists()
+    assert not (tmp_path / "workspaces").exists()
+
+
+def test_init_in_unwritable_cwd(capsys, tmp_path, monkeypatch):
+    locked = tmp_path / "locked"
+    locked.mkdir()
+    locked.chmod(0o500)
+    monkeypatch.chdir(locked)
+    try:
+        code, _, err = run(capsys, "init", "client-x")
+    finally:
+        locked.chmod(0o700)
+    assert code == 2
+    assert err.startswith("error: Permission denied: ")
+    assert "Traceback" not in err
+
+
+def test_control_characters_are_escaped(capsys, ws):
+    _edit(ws, "- name: Globex Leads", '- name: "Globex \\e[31mLeads\\a"')
+    for argv in (("status",), ("estimate",)):
+        code, out, err = run(capsys, "-w", str(ws), *argv)
+        assert code == 0, err
+    code, out, err = run(capsys, "-w", str(ws), "status")
+    assert "\x1b" not in out and "\x07" not in out
+    assert "Globex \\x1b[31mLeads\\x07" in out
+
+
+def test_safe_escapes_c0_c1_and_del():
+    assert cli._safe("a\x1bb\x07c\x7fd\x9be\u00e9") == "a\\x1bb\\x07c\\x7fd\\x9be\u00e9"
+    assert cli._safe("line\nbreak") == "line\\x0abreak"
+
+
+def test_console_width_is_120_when_not_a_tty():
+    assert cli._console().width == 120
+
+
+def test_console_uses_terminal_width_on_a_tty(monkeypatch):
+    monkeypatch.setattr(cli.sys.stdout, "isatty", lambda: True, raising=False)
+    monkeypatch.setenv("COLUMNS", "200")
+    assert cli._console().width == 200
 
 
 def test_no_command_is_usage_error(capsys):

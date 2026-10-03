@@ -4,7 +4,8 @@ import pytest
 
 from adsaudit.config.loader import load_workspace
 from adsaudit.config.schema import Workspace
-from adsaudit.ops.estimate import HEADROOM, estimate
+from adsaudit.errors import UserError
+from adsaudit.ops.estimate import HEADROOM, EstimateConfigError, estimate
 
 
 def _ws(**overrides):
@@ -113,12 +114,16 @@ def test_estimate_exactly_at_cap_after_padding_is_not_over():
 
 def test_all_sampling_outside_meta_requires_explicit_count():
     ws = _ws(sampling={"linkedin": {"full_per_brand": "all"}})
-    with pytest.raises(ValueError, match="set an explicit count for linkedin"):
+    with pytest.raises(EstimateConfigError, match="set an explicit count for linkedin"):
         estimate(ws, "full")
 
 
+def test_estimate_config_error_is_a_user_error():
+    assert issubclass(EstimateConfigError, UserError)
+
+
 def test_bad_mode_raises():
-    with pytest.raises(ValueError):
+    with pytest.raises(EstimateConfigError, match="mode"):
         estimate(_ws(), "dry")  # type: ignore[arg-type]
 
 
@@ -133,7 +138,7 @@ def test_assumptions_used_names_meta_all_assumption_and_pre_pilot_note():
 def test_all_outside_meta_rejected_for_both_modes_regardless_of_mode():
     ws = _ws(sampling={"linkedin": {"pilot_per_brand": 5, "full_per_brand": "all"}})
     for mode in ("pilot", "full"):
-        with pytest.raises(ValueError, match="set an explicit count for linkedin"):
+        with pytest.raises(EstimateConfigError, match="set an explicit count for linkedin"):
             estimate(ws, mode)
 
 
