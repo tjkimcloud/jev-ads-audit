@@ -76,3 +76,19 @@ def test_credentials_are_dropped():
 
 def test_tracking_list_is_a_module_constant():
     assert {"gclid", "fbclid", "li_fat_id", "msclkid"} <= TRACKING_PARAMS
+
+
+@pytest.mark.parametrize(
+    "raw,expected",
+    [
+        ("https://acme.example/a?gad_whatever=1&gclsrc=aw.ds&_gac=x&irclickid=1&rb_clickid=2&epik=3&sc_cid=4&k=v",
+         "https://acme.example/a?k=v"),
+        ("https://acme_data.example/", None),  # underscore isn't a valid hostname character
+        ("https://ac me.example/", None),  # space in the host
+        ("https://192.0.2.10:8080/x", "https://192.0.2.10:8080/x"),
+        ("https://[2001:db8::1]/x", "https://[2001:db8::1]/x"),
+        ("https://[not-an-ip]/x", None),
+    ],
+)
+def test_more_cleaning_cases(raw, expected):
+    assert clean_url(raw) == expected

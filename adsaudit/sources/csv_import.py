@@ -87,16 +87,21 @@ def _problems(exc: ValidationError, row_numbers: list[int]) -> list[str]:
     return out
 
 
-def _filenames(platform: str, library_ids: list[str]) -> dict[str, str]:
+def _filenames(platform: str, library_ids: list[str], existing: set[str] = frozenset()) -> dict[str, str]:
     """A file name per library ID. IDs that would collide on a case-insensitive filesystem
-    (macOS, Windows), e.g. "ABC" and "abc", all get a hash suffix, so no file overwrites another."""
+    (macOS, Windows), e.g. "ABC" and "abc", all get a hash suffix, so no file overwrites another.
+    `existing` holds names already in the output folder: a name that differs from one of them
+    only by case gets the suffix too (the exact same name is the same ad, re-imported)."""
     safe = {lid: _UNSAFE.sub("_", lid).lstrip(".") or "ad" for lid in library_ids}
     folded: dict[str, int] = {}
     for name in safe.values():
         folded[name.casefold()] = folded.get(name.casefold(), 0) + 1
+    on_disk = {n.casefold(): n for n in existing}
     out = {}
     for lid, name in safe.items():
-        if name != lid or folded[name.casefold()] > 1:
+        plain = f"{platform}_{name}.json"
+        clash = on_disk.get(plain.casefold())
+        if name != lid or folded[name.casefold()] > 1 or (clash is not None and clash != plain):
             name += "-" + hashlib.sha256(lid.encode("utf-8")).hexdigest()[:8]
         out[lid] = f"{platform}_{name}.json"
     return out
@@ -145,7 +150,8 @@ def csv_to_raw(csv_path: Path, platform: str, out_dir: Path, *, collected_at: st
         raise UserError(f"{csv_path.name} has invalid rows:\n  " + "\n  ".join(shown))
 
     out_dir.mkdir(parents=True, exist_ok=True)
-    names = _filenames(platform, [ad.library_id for ad in records])
+    existing = {p.name for p in out_dir.iterdir()}
+    names = _filenames(platform, [ad.library_id for ad in records], existing)
     for ad in records:
         (out_dir / names[ad.library_id]).write_text(dump_raw_ad(ad), encoding="utf-8", newline="\n")
     return len(records)
