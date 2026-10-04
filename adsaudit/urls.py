@@ -3,7 +3,10 @@
 `clean_url` is the dedup key for landing pages, so many ads map to one page:
 - only http(s); anything else, or anything unparseable, is None
 - lowercase scheme and host; IDNA-encode the host and drop its trailing dot; drop credentials,
-  the fragment and default ports
+  the fragment and default ports. After encoding the host must be plain LDH labels
+  (letters, digits, hyphens, dot-separated) or an IP literal, else None. The encoding is
+  Python's built-in IDNA 2003 codec (no extra dependency): a few IDNA 2008-only names (e.g. some
+  with "ß" or emoji) encode differently from browsers or are rejected.
 - treat both '&' and ';' as query separators (the result always uses '&')
 - remove tracking parameters (TRACKING_PARAMS, any name starting with TRACKING_PREFIXES, and
   `ref` when its value is a known ad-platform tag), then sort the rest by name; repeated names
@@ -20,19 +23,21 @@ URL returns it unchanged.
 
 from __future__ import annotations
 
+import ipaddress
 import re
 from urllib.parse import unquote_plus, urlsplit, urlunsplit
 
 _QUERY_SEPARATORS = re.compile(r"[&;]")
+_LDH_HOST = re.compile(r"^[a-z0-9-]+(\.[a-z0-9-]+)*$")
 
 # Compared case-insensitively. `trk` is deliberately absent: some sites use it for routing.
 TRACKING_PARAMS = frozenset({
     "gclid", "gbraid", "wbraid", "dclid", "fbclid", "li_fat_id", "msclkid", "twclid", "ttclid",
     "mc_cid", "mc_eid", "_hsenc", "_hsmi", "hsctatracking", "__hstc", "__hssc", "__hsfp",
     "mkt_tok", "gad_source", "gad_campaignid", "_gl", "srsltid", "igshid", "s_kwcid", "ef_id", "_ga",
-    "yclid", "wickedid",
+    "yclid", "wickedid", "gclsrc", "_gac", "irclickid", "rb_clickid", "epik", "sc_cid",
 })
-TRACKING_PREFIXES = ("utm_", "hsa_")
+TRACKING_PREFIXES = ("utm_", "hsa_", "gad_")
 # `ref` is often meaningful (referral codes, partner IDs); it's dropped only for these values.
 REF_TRACKER_VALUES = frozenset({
     "linkedin", "facebook", "fb", "instagram", "ig", "meta", "google", "googleads", "adwords",
@@ -68,6 +73,10 @@ def clean_url(url: str | None) -> str | None:
     if not host:
         return None
     if ":" in host:  # IPv6 literal
+        try:
+            ipaddress.IPv6Address(host.split("%", 1)[0])
+        except ValueError:
+            return None
         netloc = f"[{host}]"
     else:
         host = host.rstrip(".")
@@ -76,6 +85,8 @@ def clean_url(url: str | None) -> str | None:
         try:
             host = host.encode("idna").decode("ascii").lower()
         except UnicodeError:
+            return None
+        if not _LDH_HOST.match(host):
             return None
         netloc = host
     if port is not None and port != _DEFAULT_PORTS[scheme]:

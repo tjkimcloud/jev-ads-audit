@@ -220,8 +220,7 @@ def test_variants_and_assets_carry_last_observed_run(setup):
     _edit_raw(raw, "meta_800000000000004.json", lambda d: d.update(variants=d["variants"][:1]))  # 3 -> 1 version
     run2, _ = _run(conn, ws, raw, root)
     current = conn.execute(
-        "SELECT v.variant_id FROM variants v JOIN ads a USING (record_id) "
-        "WHERE a.record_id = 'meta:800000000000004' AND v.last_observed_run = a.last_observed_run"
+        "SELECT variant_id FROM current_variants WHERE record_id = 'meta:800000000000004'"
     ).fetchall()
     assert [r[0] for r in current] == ["meta:800000000000004#v0"]
     assert conn.execute(
@@ -256,7 +255,7 @@ def test_none_never_wipes_and_older_observations_dont_overwrite(setup):
     assert ad["still_active"] == 1 and ad["last_observed_run"] == before
     body = conn.execute("SELECT body FROM variants WHERE variant_id='linkedin:700000001#v0'").fetchone()[0]
     assert body.startswith("Your reps waste hours")
-    assert report.updated == report.read
+    assert report.stale == 1 and report.updated == report.read - 1
 
 
 def test_changed_source_url_resets_media_columns(setup):
@@ -332,3 +331,48 @@ def test_archive_conflict_counts_as_failed(setup):
     (archive / "linkedin_700000001.json").write_text("different bytes")
     report = normalize(conn, ws, raw, run_id, ws_root=root)
     assert report.failed == 1 and report.inserted == report.read - 1
+
+
+MULTI = "meta_800000000000004.json"  # the 3-version Meta ad
+
+
+def _observation(raw: Path, collected_at: str, n_variants: int) -> dict:
+    data = json.loads((ACME / "raw" / MULTI).read_text())
+    data["provenance"]["collected_at"] = collected_at
+    data["variants"] = data["variants"][:n_variants]
+    return data
+
+
+def _current(conn, record_id="meta:800000000000004"):
+    variants = [r[0] for r in conn.execute(
+        "SELECT variant_id FROM current_variants WHERE record_id = ? ORDER BY variant_id", (record_id,))]
+    assets = [r[0] for r in conn.execute(
+        "SELECT asset_id FROM current_assets WHERE record_id = ? ORDER BY asset_id", (record_id,))]
+    return variants, assets
+
+
+@pytest.mark.parametrize("old_name,new_name", [("a_old.json", "b_new.json"), ("b_old.json", "a_new.json")])
+def test_same_run_two_files_only_newest_observation_is_current(setup, old_name, new_name):
+    ws, root, raw, conn = setup
+    for p in raw.glob("*.json"):
+        p.unlink()
+    (raw / old_name).write_text(json.dumps(_observation(raw, "2026-09-01T00:00:00Z", 3)))
+    (raw / new_name).write_text(json.dumps(_observation(raw, "2026-10-02T00:00:00Z", 1)))
+    _, report = _run(conn, ws, raw, root)
+    assert _current(conn) == (["meta:800000000000004#v0"], ["meta:800000000000004#v0/a0"])
+    # Old file first: its extra versions stay as history. New file first: the old one is stale.
+    assert _count(conn, "variants") == (3 if old_name < new_name else 1)
+    assert report.inserted == 1 and report.updated + report.stale == 1
+
+
+@pytest.mark.parametrize("order", ["old_first", "new_first"])
+def test_same_file_duplicate_only_newest_observation_is_current(setup, order):
+    ws, root, raw, conn = setup
+    for p in raw.glob("*.json"):
+        p.unlink()
+    old = _observation(raw, "2026-09-01T00:00:00Z", 3)
+    new = _observation(raw, "2026-10-02T00:00:00Z", 1)
+    (raw / "batch.json").write_text(json.dumps([old, new] if order == "old_first" else [new, old]))
+    _, report = _run(conn, ws, raw, root)
+    assert _current(conn) == (["meta:800000000000004#v0"], ["meta:800000000000004#v0/a0"])
+    assert (report.inserted, report.updated, report.stale) == ((1, 1, 0) if order == "old_first" else (1, 0, 1))

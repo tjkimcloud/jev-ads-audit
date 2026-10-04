@@ -203,3 +203,14 @@ def test_carousel_cards_carry_headline_and_destination():
         {"kind": "carousel_card", "position": 0, "headline": " Card one ", "destination_url": "https://acme.example/1"}
     )
     assert asset.headline == "Card one" and asset.destination_url == "https://acme.example/1"
+
+
+def test_raw_bytes_must_be_utf8_bom_allowed():
+    from adsaudit.records import RawRecordError, parse_raw_ads
+
+    text = json.dumps(_ad(), ensure_ascii=False).encode("utf-8")
+    assert parse_raw_ads(b"\xef\xbb\xbf" + text)[0].library_id == "900001"
+    with pytest.raises(RawRecordError, match="not UTF-8 text"):
+        parse_raw_ads(json.dumps(_ad()).replace("Acme Data", "Acm\xe9 Data").encode("latin-1"))
+    with pytest.raises(RawRecordError, match="not UTF-8 text"):
+        parse_raw_ads(json.dumps(_ad()).encode("utf-16"))
