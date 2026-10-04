@@ -12,6 +12,7 @@ from tests.review_data import (
     add_judgment,
     add_review,
     add_run,
+    add_variant,
     choice_answer,
     noul_answer,
 )
@@ -83,6 +84,15 @@ def test_only_current_judgments(conn):
     queue = build_queue(conn, _ws(), seed=1)
     assert queue == [current]
     assert stale not in queue and old_pack not in queue
+
+
+def test_only_elements_of_current_variants(conn):
+    v, s = _unit(conn, 1)
+    current = _judge(conn, v, s)
+    old_variant = add_variant(conn, "linkedin:1", 1, current=False)  # no longer shown in the ad
+    s_old = add_element(conn, old_variant, "hook", {"hook_text": "Old hook"})
+    _judge(conn, old_variant, s_old, routed_to="human")
+    assert build_queue(conn, _ws(), seed=1) == [current]
 
 
 def test_reviewed_judgments_leave_the_queue_but_skipped_stay(conn):

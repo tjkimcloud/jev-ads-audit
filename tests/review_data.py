@@ -9,6 +9,7 @@ import sqlite3
 RUN = "20261003T000000000000Z-aaaaaa"
 PACK_VERSION = "core@1#deadbeef"
 MODEL = "jev-1.13.0"
+COLLECTED = "2026-10-03T00:00:00+00:00"
 
 WORKSPACE = {
     "name": "acme-demo",
@@ -49,13 +50,20 @@ def add_ad(
         (brand, platform, pid),
     )
     conn.execute(
-        "INSERT INTO ads (record_id, platform, brand, advertiser_platform_id, format, is_subject_brand) "
-        "VALUES (?, ?, ?, ?, ?, ?)",
-        (record_id, platform, brand, pid, fmt, int(brand == "Acme Data")),
+        "INSERT INTO ads (record_id, platform, brand, advertiser_platform_id, format, is_subject_brand, "
+        "last_observed_run, last_collected_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        (record_id, platform, brand, pid, fmt, int(brand == "Acme Data"), RUN, COLLECTED),
     )
-    variant = f"{record_id}#v0"
+    return add_variant(conn, record_id, 0)
+
+
+def add_variant(conn: sqlite3.Connection, record_id: str, index: int, *, current: bool = True) -> str:
+    """A variant of the ad; current = observed in the ad's latest observation."""
+    variant = f"{record_id}#v{index}"
     conn.execute(
-        "INSERT INTO variants (variant_id, record_id, version_index) VALUES (?, ?, 0)", (variant, record_id)
+        "INSERT INTO variants (variant_id, record_id, version_index, last_observed_run, last_collected_at) "
+        "VALUES (?, ?, ?, ?, ?)",
+        (variant, record_id, index, RUN, COLLECTED if current else "2026-09-01T00:00:00+00:00"),
     )
     return variant
 

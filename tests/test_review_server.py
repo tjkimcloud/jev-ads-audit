@@ -22,6 +22,7 @@ from tests.review_data import (
     add_element,
     add_judgment,
     add_run,
+    add_variant,
     choice_answer,
     noul_answer,
     score_answer,
@@ -54,6 +55,9 @@ def ws_root(tmp_path):
             ),
             "stale": add_judgment(conn, v, "hook", "old_q", noul_answer(0.1), state_sha256="0" * 64),
         }
+        old = add_variant(conn, "linkedin:1", 1, current=False)
+        s_old = add_element(conn, old, "hook", {"hook_text": "Old hook"})
+        ids["old_variant"] = add_judgment(conn, old, "hook", "names_pain", noul_answer(0.4), state_sha256=s_old)
     (tmp_path / "ids.json").write_text(json.dumps(ids))
     return tmp_path
 
@@ -195,7 +199,7 @@ def test_item_has_question_answer_top3_and_options(srv, ids):
 
 
 def test_non_current_or_unknown_judgment_is_404(srv, ids):
-    for path in (f"/api/judgment/{ids['stale']}", "/api/judgment/9999", "/api/judgment/abc", "/api/nope"):
+    for path in (f"/api/judgment/{ids['stale']}", f"/api/judgment/{ids['old_variant']}", "/api/judgment/9999", "/api/judgment/abc", "/api/nope"):
         assert _request(srv, "GET", path)[0] == 404
 
 
@@ -260,8 +264,9 @@ def test_post_rejects_bad_bodies(srv, ws_root, ids, body):
     assert _reviews(ws_root) == []
 
 
-def test_post_rejects_stale_judgment(srv, ws_root, ids):
-    status, _, _ = _request(srv, "POST", "/api/review", body={"judgment_id": ids["stale"], "decision": "confirm"})
+@pytest.mark.parametrize("key", ["stale", "old_variant"])
+def test_post_rejects_non_current_judgment(srv, ws_root, ids, key):
+    status, _, _ = _request(srv, "POST", "/api/review", body={"judgment_id": ids[key], "decision": "confirm"})
     assert status == 409
     assert _reviews(ws_root) == []
 

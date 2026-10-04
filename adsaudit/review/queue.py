@@ -5,7 +5,7 @@
    round-robin in random order, each stratum shuffled, so a small session still spans them all.
 3. (Publication-critical judgments join in B2.)
 
-Only current judgments are queued (see answers.CURRENT_JUDGMENTS_SQL), minus those already
+Only current judgments of current variants are queued (see answers.judgments_sql), minus those already
 confirmed or corrected. Skipped ones stay eligible. The queue is capped at the workspace's
 review_capacity_minutes at SECONDS_PER_JUDGMENT each; what doesn't fit rolls to the next session,
 and because human-routed items are taken oldest first, the oldest are never starved.

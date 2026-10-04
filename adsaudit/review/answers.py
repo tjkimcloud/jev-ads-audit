@@ -20,22 +20,36 @@ from typing import Any
 
 QUESTION_TYPES = ("choice", "noul", "score")
 
-# The current judgment for each (unit, element, question): its state_sha256 equals the element's
-# payload_sha256 (Jev saw the content as it is now), and among those the newest row (a newer pack
-# version or model re-judged it).
-CURRENT_JUDGMENTS_SQL = """
+def judgments_sql(*, current_variants_only: bool) -> str:
+    """SELECT of each (unit, element, question)'s current judgment, with its element and ad.
+
+    Current judgment: its state_sha256 equals the element's payload_sha256 (Jev saw the content as
+    it is now), and among those the newest row (a newer pack version or model re-judged it).
+    current_variants_only additionally drops elements of variants the ad no longer shows (the
+    current_variants view): the review queue wants those; eval keeps them, since a review of what
+    Jev saw stays a valid measurement after the ad changes.
+    """
+    variant_filter = (
+        "AND e.variant_id IN (SELECT variant_id FROM current_variants)" if current_variants_only else ""
+    )
+    return f"""
 SELECT j.judgment_id, j.unit_id, j.element, j.question_id, j.pack, j.pack_version, j.model,
        j.answer, j.probabilities, j.confidence, j.routed_to, j.at,
-       e.record_id, e.payload, a.platform, a.format, a.brand
+       e.record_id, e.variant_id, e.payload, a.platform, a.format, a.brand
 FROM judgments j
 JOIN elements e ON e.unit_id = j.unit_id AND e.element = j.element
 JOIN ads a ON a.record_id = e.record_id
 WHERE j.state_sha256 = e.payload_sha256
+  {variant_filter}
   AND j.judgment_id = (
       SELECT MAX(j2.judgment_id) FROM judgments j2
       WHERE j2.unit_id = j.unit_id AND j2.element = j.element AND j2.question_id = j.question_id
         AND j2.state_sha256 = e.payload_sha256)
 """
+
+
+# What the review page shows and accepts reviews for.
+CURRENT_JUDGMENTS_SQL = judgments_sql(current_variants_only=True)
 
 
 class AnswerError(ValueError):
