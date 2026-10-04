@@ -354,36 +354,36 @@ def test_channel_with_no_ids_has_no_collection_line():
 
 
 def test_acme_full_estimate_matches_hand_calculation():
-    # Regions [US, UK] -> region units US + EU. IDs: Acme (li, meta, google), Globex (li, meta),
-    # Initech (li, google); nobody has a chatgpt ID, so chatgpt counts 0 ads and lists all three.
+    # Regions [US, UK] -> region units US + EU. IDs: Acme (li, meta, google, chatgpt), Globex (li, meta,
+    # chatgpt), Initech (li, google, chatgpt). ChatGPT counts only brands with a chatgpt ID (all three).
     # (Before T5 every brand counted on every channel and regions were ignored: 765 ads.)
     # linkedin: 3 brands x 100                    = 300 ads -> apify_linkedin_ad 300 x 0.005   = 1.500
     # meta US:  2 brands x 30 assumed ("all")      =  60 ads -> apify_meta_ad      60 x 0.00075 = 0.045
     # meta EU:  2 brands x 30 assumed              =  60 ads -> meta_api_ad        60 x 0       = 0
     # google:   2 brands x 100 x 2 units           = 400 ads -> serpapi 2 x ceil(100/50) x 2 = 8 calls x 0.015 = 0.120
-    # vision:   300 x 1.3 + 120 x 1.3 + 400 x 0.65 = 390 + 156 + 260 = 806 images x 0.002 = 1.612
-    # pages:    820 ads x 0.3                      = 246 pages x 0.002                     = 0.492
-    # jev:      820 x 7 x 900                      = 5,166,000 tokens x 0.042e-6           = 0.216972
+    # chatgpt:  3 brands x 25                      =  75 ads -> captured by hand, no collection cost = 0
+    # vision:   300 x 1.3 + 120 x 1.3 + 400 x 0.65 + 75 x 1 = 390 + 156 + 260 + 75 = 881 images x 0.002 = 1.762
+    # pages:    820 ads x 0.3 + 75 ads x 1         = 246 + 75 = 321 pages x 0.002          = 0.642
+    # jev:      895 x 7 x 900                      = 5,638,500 tokens x 0.042e-6           = 0.236817
     # synth:    3 profiles x 0.10                                                          = 0.300
-    # total 4.285972; gated x 1.25 = 5.357465
+    # total 1.500 + 0.045 + 0.120 + 1.762 + 0.642 + 0.236817 + 0.300 = 4.605817; gated x 1.25 = 5.75727125
     result = estimate(_acme(), "full")
-    assert dict(result.ads_by_channel) == {"linkedin": 300, "meta": 120, "google": 400, "chatgpt": 0}
+    assert dict(result.ads_by_channel) == {"linkedin": 300, "meta": 120, "google": 400, "chatgpt": 75}
     assert {k: i.units for k, i in _keys(result).items()} == {
         "apify_linkedin_ad": 300,
         "apify_meta_ad": 60,
         "meta_api_ad": 60,
         "serpapi_call": 8,
-        "vision_image": 806,
-        "firecrawl_page": 246,
-        "jev_input_token": 5_166_000,
+        "vision_image": 881,
+        "firecrawl_page": 321,
+        "jev_input_token": 5_638_500,
         "claude_profile": 3,
     }
-    assert result.total_usd == pytest.approx(4.285972)
-    assert result.gated_total_usd == pytest.approx(5.357465)
+    assert result.total_usd == pytest.approx(4.605817)
+    assert result.gated_total_usd == pytest.approx(5.75727125)
     assert result.brands_without_ids == {
         "meta": ("Initech Intel",),
         "google": ("Globex Leads",),
-        "chatgpt": ("Acme Data", "Globex Leads", "Initech Intel"),
     }
     assert result.uncapped == ()
 

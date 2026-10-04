@@ -14,7 +14,10 @@ from adsaudit.ops.failures import record_failure
 from adsaudit.ops.manifest import start_run
 
 ACME = Path(__file__).resolve().parent.parent / "examples" / "acme"
-TABLES = {"schema_migrations", "runs", "failures", "costs"}
+TABLES = {
+    "schema_migrations", "runs", "failures", "costs",
+    "advertisers", "ads", "variants", "assets", "pages", "ad_pages", "elements", "judgments", "reviews",
+}
 
 
 def _read(path: Path) -> list[list[str]]:
@@ -36,7 +39,7 @@ def test_every_table_exported_with_row_counts(conn, tmp_path):
     folder = export_csv(conn, tmp_path / "exports")
     assert {p.stem for p in folder.glob("*.csv")} == TABLES
     counts = {name: len(_read(folder / f"{name}.csv")) - 1 for name in TABLES}
-    assert counts == {"schema_migrations": 1, "runs": 1, "failures": 2, "costs": 1}
+    assert counts == {name: 0 for name in TABLES} | {"schema_migrations": 2, "runs": 1, "failures": 2, "costs": 1}
     header, row = _read(folder / "runs.csv")
     assert header[:3] == ["run_id", "workspace", "kind"]
     assert row[0] == run_id
@@ -142,7 +145,7 @@ def test_filename_collisions_get_suffixes(conn, tmp_path):
         conn.execute(f'CREATE TABLE "{name}" (n INTEGER)')
         conn.execute(f'INSERT INTO "{name}" VALUES (?)', (len(name) + ord(name[2]),))
     folder = export_csv(conn, tmp_path / "exports")
-    stems = sorted(p.stem for p in folder.glob("*.csv") if p.stem.lower().startswith("ad"))
+    stems = sorted(p.stem for p in folder.glob("*.csv") if p.stem.lower().startswith("ad_copy"))
     assert len({s.lower() for s in stems}) == 3
     assert stems == ["AD_COPY", "ad_copy-1", "ad_copy-2"]
     values = {_read(folder / f"{s}.csv")[1][0] for s in stems}

@@ -1,0 +1,55 @@
+{
+  "platform": "linkedin",
+  "library_id": "700000006",
+  "sub_platform": "message",
+  "advertiser": {
+    "name": "Acme Data",
+    "platform_id": "acme-data",
+    "kind": "page"
+  },
+  "library_url": "https://example.invalid/library/linkedin/700000006",
+  "format": "message",
+  "regions": [
+    "US",
+    "UK"
+  ],
+  "first_seen": "2026-02-03",
+  "last_seen": "2026-10-01",
+  "still_active": true,
+  "paid_by": null,
+  "flags": {
+    "thought_leader": false,
+    "partnership": false,
+    "lead_form": false
+  },
+  "variants": [
+    {
+      "body": "Hi there, quick question from the Acme Data team.\nWould a free audit of your CRM's contact data be useful? We'll show you how many records are out of date.",
+      "headline": null,
+      "description": null,
+      "cta_text": "Yes, audit my data",
+      "display_url": null,
+      "destination_url": "https://www.acme-data.example/audit?utm_source=linkedin&utm_medium=paid&utm_campaign=q3-pipeline",
+      "primary_text_cutoff": null,
+      "assets": []
+    },
+    {
+      "body": "Hi there, quick question from the Acme Data team.\nNot the right time? Here's our two-page guide to keeping CRM data clean instead.",
+      "headline": null,
+      "description": null,
+      "cta_text": "Send me the guide",
+      "display_url": null,
+      "destination_url": "https://www.acme-data.example/guides/crm-hygiene",
+      "primary_text_cutoff": null,
+      "assets": []
+    }
+  ],
+  "provenance": {
+    "source": "synthetic",
+    "adapter_version": "make_acme_ads/1",
+    "collected_at": "2026-10-01T12:00:00Z",
+    "filters": {
+      "seed": 20261001
+    }
+  }
+}

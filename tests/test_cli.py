@@ -45,7 +45,7 @@ def test_status_on_acme_copy(capsys, ws):
     assert "acme-demo" in out
     assert "Globex Leads" in out
     assert "1/2 verified" in out
-    assert "0001_init" in out
+    assert "0002_ads" in out
     assert "No runs yet." in out
     assert (ws / "audit.db").is_file()
 
@@ -93,8 +93,9 @@ def test_estimate_on_acme_copy(capsys, ws):
 def test_estimate_lists_brands_without_ids_and_unknown_provider_is_user_error(capsys, ws):
     code, out, err = run(capsys, "-w", str(ws), "estimate")
     assert code == 0, err
-    assert "No chatgpt ID (not counted): Acme Data, Globex Leads, Initech Intel" in out
     assert "No meta ID (not counted): Initech Intel" in out
+    assert "No google ID (not counted): Globex Leads" in out
+    assert "No chatgpt ID" not in out  # every Acme brand has a chatgpt display-name ID
     _edit(ws, "google: serpapi", "google: scrapezilla")
     code, _, err = run(capsys, "-w", str(ws), "estimate")
     assert code == 2

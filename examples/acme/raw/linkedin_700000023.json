@@ -1,0 +1,44 @@
+{
+  "platform": "linkedin",
+  "library_id": "700000023",
+  "sub_platform": "message",
+  "advertiser": {
+    "name": "Initech Intel",
+    "platform_id": "initech-intel",
+    "kind": "page"
+  },
+  "library_url": "https://example.invalid/library/linkedin/700000023",
+  "format": "message",
+  "regions": [
+    "US"
+  ],
+  "first_seen": "2026-04-11",
+  "last_seen": "2026-08-03",
+  "still_active": false,
+  "paid_by": null,
+  "flags": {
+    "thought_leader": false,
+    "partnership": false,
+    "lead_form": false
+  },
+  "variants": [
+    {
+      "body": "Hello from Initech Intel.\nWant a free list of accounts that just adopted your competitor's tool?",
+      "headline": null,
+      "description": null,
+      "cta_text": "Send my list",
+      "display_url": null,
+      "destination_url": "https://www.initech-intel.example/free-list",
+      "primary_text_cutoff": null,
+      "assets": []
+    }
+  ],
+  "provenance": {
+    "source": "synthetic",
+    "adapter_version": "make_acme_ads/1",
+    "collected_at": "2026-10-01T12:00:00Z",
+    "filters": {
+      "seed": 20261001
+    }
+  }
+}

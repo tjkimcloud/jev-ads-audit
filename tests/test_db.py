@@ -55,13 +55,13 @@ def conn(db):
 
 def test_open_db_creates_tables(conn):
     assert {"runs", "failures", "costs", "schema_migrations"} <= _tables(conn)
-    assert current_version(conn) == "0001_init"
+    assert current_version(conn) == LATEST
 
 
 def test_migrations_are_applied_once(conn):
     assert migrate(conn) == []
     count = conn.execute("SELECT COUNT(*) FROM schema_migrations").fetchone()[0]
-    assert count == 1
+    assert count == len(ALL_VERSIONS)
 
 
 def test_wal_and_foreign_keys_enabled(conn):
@@ -81,6 +81,8 @@ def test_reopening_existing_db_keeps_data(tmp_path):
 
 
 GOOD_0001 = connection._migration_files()[0]
+ALL_VERSIONS = [v for v, _ in connection._migration_files()]
+LATEST = ALL_VERSIONS[-1]
 BAD_0002 = ("0002_bad", "CREATE TABLE half_done (x INTEGER);\nCREATE TABLE oops (;\n")
 
 
@@ -142,9 +144,9 @@ def test_transaction_commits_on_success_and_rejects_nesting(db, conn):
 def test_two_connections_migrate_same_new_file(tmp_path):
     db = tmp_path / "audit.db"
     with closing(connect(db)) as a, closing(connect(db)) as b:
-        assert migrate(a) == ["0001_init"]
+        assert migrate(a) == ALL_VERSIONS
         assert migrate(b) == []
-        assert _ledger(a) == ["0001_init"]
+        assert _ledger(a) == ALL_VERSIONS
 
 
 def test_concurrent_first_open_threads(tmp_path):
@@ -165,7 +167,7 @@ def test_concurrent_first_open_threads(tmp_path):
     for t in threads:
         t.join()
     assert errors == []
-    assert _ledger_of(db) == ["0001_init"]
+    assert _ledger_of(db) == ALL_VERSIONS
 
 
 def test_busy_timeout_set(tmp_path):
@@ -207,7 +209,7 @@ def test_wal_on_local_disk_does_not_warn(tmp_path):
 
 def test_database_context_manager_closes(tmp_path):
     with database(tmp_path / "audit.db") as conn:
-        assert current_version(conn) == "0001_init"
+        assert current_version(conn) == LATEST
     with pytest.raises(sqlite3.ProgrammingError):
         conn.execute("SELECT 1")
 
@@ -238,7 +240,7 @@ _CHILD = textwrap.dedent(
         time.sleep(0.001)
     with database(db) as conn:
         n = conn.execute("SELECT COUNT(*) FROM schema_migrations").fetchone()[0]
-        assert n == 1, n
+        assert n == int(sys.argv[4]), n
     """
 )
 
@@ -251,7 +253,7 @@ def test_concurrent_first_open_processes(tmp_path):
         readies = [tmp_path / f"ready{rnd}-{i}" for i in range(procs_per_round)]
         procs = [
             subprocess.Popen(
-                [sys.executable, "-c", _CHILD, str(db), str(r), str(go)],
+                [sys.executable, "-c", _CHILD, str(db), str(r), str(go), str(len(ALL_VERSIONS))],
                 cwd=REPO_ROOT,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
@@ -269,7 +271,7 @@ def test_concurrent_first_open_processes(tmp_path):
             _, err = p.communicate(timeout=30)  # also closes the pipes
             results.append((p.returncode, err))
         assert [code for code, _ in results] == [0] * procs_per_round, [err for _, err in results if err]
-        assert _ledger_of(db) == ["0001_init"]
+        assert _ledger_of(db) == ALL_VERSIONS
 
 
 def test_connect_retries_busy_wal_switch(tmp_path, monkeypatch):
@@ -407,16 +409,17 @@ def other_writer(db):
 
 def test_up_to_date_db_opens_while_another_process_writes(db, short_busy, other_writer):
     with database(db) as conn:
-        assert current_version(conn) == "0001_init"
+        assert current_version(conn) == LATEST
 
 
 def test_pending_migration_under_held_lock_is_database_error(db, short_busy, other_writer, monkeypatch):
-    more = ("0002_more", "CREATE TABLE more_stuff (x INTEGER);")
-    monkeypatch.setattr(connection, "_migration_files", lambda: [GOOD_0001, more])
+    real = connection._migration_files()
+    more = ("9999_more", "CREATE TABLE more_stuff (x INTEGER);")
+    monkeypatch.setattr(connection, "_migration_files", lambda: [*real, more])
     with pytest.raises(DatabaseError, match="audit.db") as err:
         open_db(db)
     assert not isinstance(err.value, MigrationError)
-    assert "0002_more" in str(err.value)
+    assert "9999_more" in str(err.value)
 
 
 def test_commit_then_begin_inside_block_is_detected(conn):
@@ -507,7 +510,7 @@ def test_not_a_database_file_is_untouched(db):
 def test_empty_existing_sqlite_file_is_adopted(db):
     _make_foreign(db)  # valid SQLite file, no schema objects
     with database(db) as conn:
-        assert current_version(conn) == "0001_init"
+        assert current_version(conn) == LATEST
 
 
 def test_ledger_creation_under_held_lock_is_database_error(db, short_busy):
