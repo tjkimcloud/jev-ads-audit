@@ -1,0 +1,229 @@
+"""elements: turn each current creative unit into the element rows Jev will see.
+
+One unit per current variant (`unit_id = variant_id`); near-duplicate merging is B2. Each unit
+gets eight rows (`adsaudit.elements.extract.ELEMENTS`). Payload shapes are documented in the
+`adsaudit.elements` package docstring.
+
+- Current only: variants and assets whose `last_observed_run` equals their ad's (see
+  `_CURRENT_VARIANTS` / `_CURRENT_ASSETS`). Rows for variants that stopped being current are
+  left as they are; nothing is deleted.
+- Storage: `payload` and `candidates` are canonical JSON (sorted keys, compact, UTF-8), and
+  `payload_sha256` is the SHA-256 of the stored payload text (NULL when skipped). Rows are
+  upserted with `ON CONFLICT DO UPDATE`, never `INSERT OR REPLACE`, so judgments keep pointing at
+  the same row; a row is rewritten only when its payload, candidates, method or skip changed.
+- One transaction per unit; the stage opens its own, so don't call it inside `transaction()`.
+  A unit whose extraction raises is logged to `failures` (error type only, never ad text) and
+  the rest continue. Database errors propagate.
+- `subject` uses `ws.subject.positioning` and, when `ws.subject.proof_points_path` is set, the
+  proof points file (relative paths resolve against the workspace root): one point per line,
+  blank lines and `#` headings ignored, list markers stripped, duplicates dropped.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+import sqlite3
+from collections import Counter
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from adsaudit.config.schema import Workspace
+from adsaudit.db.connection import transaction
+from adsaudit.elements.extract import (
+    FALLBACK_CUTOFFS,
+    NON_ENGLISH,
+    AssetIn,
+    Context,
+    Element,
+    UnitIn,
+    extract_unit,
+)
+from adsaudit.errors import UserError
+from adsaudit.ops.failures import record_failure
+
+STAGE = "elements"
+MAX_PROOF_POINTS_BYTES = 256 * 1024
+_LIST_MARKER = re.compile(r"^(?:[-*•+]|\d+[.)])\s+")
+
+
+@dataclass
+class ElementsReport:
+    units: int = 0  # current variants processed
+    inserted: int = 0  # element rows created
+    updated: int = 0  # element rows rewritten because their content changed
+    unchanged: int = 0  # element rows left as they were
+    ready: int = 0  # element rows with a payload (what the judge stage will ask about)
+    non_english_units: int = 0
+    failed: int = 0  # units whose extraction raised (logged to failures)
+    skipped: dict[str, int] = field(default_factory=dict)  # element rows per skipped_reason
+
+
+# --- current variants and assets: the one place that defines "current" ------------------------
+
+_CURRENT_VARIANTS = """
+    SELECT v.variant_id, v.record_id, v.body, v.headline, v.description, v.cta_text, v.display_url,
+           COALESCE(v.destination_url_clean, v.destination_url_raw) AS destination_url, v.primary_text_cutoff,
+           a.platform, a.sub_platform, a.format, a.brand, a.is_subject_brand, a.is_lead_form,
+           a.last_observed_run AS ad_run
+    FROM variants v JOIN ads a ON a.record_id = v.record_id
+    WHERE v.last_observed_run = a.last_observed_run
+    ORDER BY v.variant_id
+"""
+
+_CURRENT_ASSETS = """
+    SELECT kind, position, width, height, aspect_ratio, duration_s, transcript, ocr_text,
+           card_headline, card_destination_url
+    FROM assets
+    WHERE variant_id = ? AND last_observed_run = ?
+    ORDER BY position, asset_id
+"""
+
+
+def _current_units(conn: sqlite3.Connection) -> list[UnitIn]:
+    units = []
+    for v in conn.execute(_CURRENT_VARIANTS).fetchall():
+        assets = tuple(
+            AssetIn(**dict(a)) for a in conn.execute(_CURRENT_ASSETS, (v["variant_id"], v["ad_run"])).fetchall()
+        )
+        units.append(
+            UnitIn(
+                unit_id=v["variant_id"], record_id=v["record_id"], variant_id=v["variant_id"],
+                platform=v["platform"], sub_platform=v["sub_platform"], format=v["format"], brand=v["brand"],
+                is_subject_brand=bool(v["is_subject_brand"]), is_lead_form=bool(v["is_lead_form"]),
+                body=v["body"], headline=v["headline"], description=v["description"], cta_text=v["cta_text"],
+                display_url=v["display_url"], destination_url=v["destination_url"],
+                primary_text_cutoff=v["primary_text_cutoff"], assets=assets,
+            )
+        )
+    return units
+
+
+# --- proof points ------------------------------------------------------------------------------
+
+
+def load_proof_points(ws: Workspace, ws_root: Path | None) -> tuple[str, ...]:
+    """The approved proof points file as a tuple of points; () when none is configured."""
+    configured = ws.subject.proof_points_path
+    if not configured:
+        return ()
+    path = Path(configured).expanduser()
+    if not path.is_absolute():
+        if ws_root is None:
+            raise UserError(
+                f"subject.proof_points_path {configured!r} is relative, but no workspace root was given to resolve it"
+            )
+        path = Path(ws_root) / path
+    try:
+        if path.stat().st_size > MAX_PROOF_POINTS_BYTES:
+            raise UserError(f"Proof points file {path} is larger than {MAX_PROOF_POINTS_BYTES // 1024} KB")
+        text = path.read_text(encoding="utf-8-sig")
+    except OSError as e:
+        raise UserError(f"Can't read the proof points file {path}: {e.strerror or type(e).__name__}") from e
+    except UnicodeDecodeError as e:
+        raise UserError(f"Proof points file {path} is not UTF-8 text") from e
+    points: list[str] = []
+    for line in text.splitlines():
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        point = _LIST_MARKER.sub("", line).strip()
+        if point and point not in points:
+            points.append(point)
+    return tuple(points)
+
+
+# --- storage -----------------------------------------------------------------------------------
+
+
+def canonical_json(value: Any) -> str:
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+
+
+def _row(u: UnitIn, e: Element) -> dict[str, Any]:
+    payload = canonical_json(e.payload) if e.payload is not None else None
+    return {
+        "unit_id": u.unit_id,
+        "element": e.element,
+        "record_id": u.record_id,
+        "variant_id": u.variant_id,
+        "payload": payload,
+        "extraction_method": e.extraction_method,
+        "candidates": canonical_json(e.candidates) if e.candidates is not None else None,
+        "skipped_reason": e.skipped_reason,
+        "payload_sha256": hashlib.sha256(payload.encode("utf-8")).hexdigest() if payload is not None else None,
+    }
+
+
+_COMPARED = ("record_id", "variant_id", "payload", "extraction_method", "candidates", "skipped_reason", "payload_sha256")
+
+_UPSERT = f"""
+    INSERT INTO elements (unit_id, element, {", ".join(_COMPARED)})
+    VALUES (:unit_id, :element, {", ".join(":" + c for c in _COMPARED)})
+    ON CONFLICT (unit_id, element) DO UPDATE SET
+        {", ".join(f"{c} = excluded.{c}" for c in _COMPARED)}
+    WHERE {" OR ".join(f"elements.{c} IS NOT excluded.{c}" for c in _COMPARED)}
+"""
+
+
+def _store_unit(conn: sqlite3.Connection, u: UnitIn, elements: list[Element], report: ElementsReport) -> None:
+    rows = [_row(u, e) for e in elements]
+    with transaction(conn):
+        stored = {
+            r["element"]: tuple(r[c] for c in _COMPARED)
+            for r in conn.execute(f"SELECT element, {', '.join(_COMPARED)} FROM elements WHERE unit_id = ?", (u.unit_id,))
+        }
+        for row in rows:
+            old = stored.get(row["element"])
+            if old == tuple(row[c] for c in _COMPARED):
+                report.unchanged += 1
+                continue
+            conn.execute(_UPSERT, row)
+            if old is None:
+                report.inserted += 1
+            else:
+                report.updated += 1
+
+
+# --- stage -------------------------------------------------------------------------------------
+
+
+def build_elements(
+    conn: sqlite3.Connection,
+    ws: Workspace,
+    run_id: str,
+    *,
+    ws_root: Path | None = None,
+    cutoffs: dict[str, int] | None = None,
+) -> ElementsReport:
+    """Extract and store elements for every current variant. `cutoffs` overrides FALLBACK_CUTOFFS."""
+    ctx = Context(
+        competitor_names=tuple(b.name for b in ws.brands),
+        subject_name=ws.subject.name,
+        positioning=ws.subject.positioning,
+        proof_points=load_proof_points(ws, ws_root),
+        cutoffs=dict(FALLBACK_CUTOFFS if cutoffs is None else cutoffs),
+    )
+    report = ElementsReport()
+    skipped: Counter[str] = Counter()
+    for unit in _current_units(conn):
+        report.units += 1
+        try:
+            elements = extract_unit(unit, ctx)
+        except Exception as e:  # noqa: BLE001 - one bad unit must not stop the stage
+            report.failed += 1
+            record_failure(conn, run_id, STAGE, f"element extraction failed: {type(e).__name__}", "skipped",
+                           record=unit.unit_id)
+            continue
+        _store_unit(conn, unit, elements, report)
+        for e in elements:
+            if e.skipped_reason:
+                skipped[e.skipped_reason] += 1
+            else:
+                report.ready += 1
+        if elements and all(e.skipped_reason == NON_ENGLISH for e in elements):
+            report.non_english_units += 1
+    report.skipped = dict(sorted(skipped.items()))
+    return report
