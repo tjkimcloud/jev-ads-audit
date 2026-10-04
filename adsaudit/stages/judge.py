@@ -1,6 +1,7 @@
 """judge: ask Jev the question packs' questions about every pending element and store the answers.
 
-Pending: an element (one `elements` row without a `skipped_reason`) is pending when some question
+Pending: an element (one `elements` row with a `payload_sha256` and no `skipped_reason`; others
+count as skipped) is pending when some question
 the packs ask about it has no *current* judgment: one with the current `pack_version`, the
 provider's pinned model, and `state_sha256` equal to the element's `payload_sha256`. A changed
 payload or a changed pack therefore gets new judgments; old ones stay as history. A pending
@@ -219,8 +220,8 @@ def _plan(
             break
         unit_items, unit_broken, skipped = [], [], 0
         for row in unit_rows:
-            if row["skipped_reason"]:
-                skipped += 1
+            if row["skipped_reason"] or row["payload_sha256"] is None:
+                skipped += 1  # nothing to judge, or no hash to tie a judgment to
                 continue
             try:
                 requests = build_requests(row, resolved)
@@ -440,7 +441,7 @@ class _Run:
                     "INSERT INTO judgments (unit_id, element, question_id, pack, pack_version, model, answer, "
                     "probabilities, confidence, state_sha256, input_tokens, cost_usd, latency_ms, cache_hit, "
                     "routed_to, run_id, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
-                    "ON CONFLICT DO NOTHING",
+                    "ON CONFLICT (unit_id, element, question_id, pack_version, model, state_sha256) DO NOTHING",
                     (
                         req.unit_id, req.element, qid, question.pack, self.report.pack_version, result.model,
                         json.dumps(answer), json.dumps(probabilities) if probabilities is not None else None,

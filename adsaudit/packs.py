@@ -5,8 +5,8 @@ A pack is a YAML file `packs/<name>.yaml` (format documented at the top of `pack
 
 - Option sets merge by name: a later pack's set replaces an earlier one's (that's how an
   industry pack swaps core's generic pain/promise/persona options for its own).
-- Questions merge by element. Defining the same question id twice is an error, never a silent
-  override.
+- Questions merge by element. A question id must be unique across every element and pack
+  (the judgments key has no pack column); a repeated id is an error, never a silent override.
 - `options_from` copies an option set into a choice's criteria. `noul_per_option` expands into
   one noul per option (minus `exclude`), with ids `<question>.<option>` and the option's name and
   description put into `instructions_template` at `{option}`.
@@ -330,6 +330,7 @@ def load_packs(names: list[str] | tuple[str, ...], packs_dir: Path | None = None
             option_sets[set_name] = options
 
     elements: dict[str, dict[str, Question]] = {}
+    owners: dict[str, str] = {HOOK_CANDIDATE_ID: "the hook_candidate utility"}  # qid -> "pack element"
     hook_candidate: HookCandidate | None = None
     for pack in packs:
         if pack.utility.hook_candidate is not None:
@@ -344,9 +345,11 @@ def load_packs(names: list[str] | tuple[str, ...], packs_dir: Path | None = None
                 where = f"{pack.pack}.yaml: {element}.{qid}"
                 _check_id("question id", qid, where)
                 for rid, question in _resolve_question(qid, qdef, pack, option_sets, where).items():
-                    if rid in target or rid == HOOK_CANDIDATE_ID:
-                        owner = target[rid].pack if rid in target else "the hook_candidate utility"
-                        raise PackError(f"{where}: question {rid!r} is already defined by {owner}")
+                    # Ids are unique across all elements and packs: `pack` isn't part of the
+                    # judgments key, so one id must always mean one question.
+                    if rid in owners:
+                        raise PackError(f"{where}: question id {rid!r} is already used by {owners[rid]}")
+                    owners[rid] = f"{pack.pack} {element}"
                     target[rid] = question
 
     for element, questions in elements.items():

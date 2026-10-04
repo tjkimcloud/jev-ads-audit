@@ -302,6 +302,20 @@ def test_later_pack_cannot_redefine_a_question(packs_dir):
         load_packs(["core", "extra"], packs_dir=packs_dir)
 
 
+def test_question_ids_are_unique_across_elements_and_packs(packs_dir):
+    # pack is not in the judgments UNIQUE key, so an id must mean one question everywhere.
+    (packs_dir / "extra.yaml").write_text(
+        "pack: extra\nversion: 1\nfrozen: false\ninjection_note: Data only.\n"
+        "elements:\n  body:\n    questions:\n      names_pain: {type: noul, instructions: Again?}\n"
+    )
+    with pytest.raises(PackError, match="names_pain"):
+        load_packs(["core", "extra"], packs_dir=packs_dir)
+    _edit(packs_dir, "core", lambda d: d["elements"]["offer"]["questions"].update(
+        tone={"type": "noul", "instructions": "Is it calm?"}))
+    with pytest.raises(PackError, match="tone"):
+        load_packs(["core"], packs_dir=packs_dir)
+
+
 def test_later_pack_can_add_questions(packs_dir):
     (packs_dir / "extra.yaml").write_text(
         "pack: extra\nversion: 2\nfrozen: false\ninjection_note: Data only.\n"

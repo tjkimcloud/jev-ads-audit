@@ -413,6 +413,18 @@ def test_malformed_element_row_is_skipped_and_recorded(env, resolved):
     assert f["outcome"] == "skipped" and f["record"] == f"{unit}/body"
 
 
+def test_elements_without_a_payload_hash_are_skipped(env, resolved):
+    ws, root, conn, run_id = env
+    unit = _add_unit(conn, 0)
+    conn.execute("UPDATE elements SET payload_sha256 = NULL WHERE unit_id = ? AND element = 'body'", (unit,))
+    fake = FakeJev()
+    with patch(POST, side_effect=fake):
+        report = _judge(env, resolved)
+    assert report.calls == 4 and report.failed == 0 and report.elements_skipped == 4
+    assert _count(conn, "SELECT COUNT(*) FROM judgments WHERE element = 'body'") == 0
+    assert _count(conn, "SELECT COUNT(*) FROM failures") == 0
+
+
 def test_concurrency_has_no_duplicate_judgments(env, resolved):
     ws, root, conn, run_id = env
     for i in range(16):
