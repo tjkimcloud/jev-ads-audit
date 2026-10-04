@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="no-referrer">
 <title>adsaudit review</title>
+<link rel="icon" href="data:,">
 <style>
 :root {
   --bg: #f7f7f5; --panel: #ffffff; --ink: #1d1d1b; --muted: #6b6b66; --line: #deddd8;
@@ -205,7 +206,8 @@ kbd { font: 12px ui-monospace, Menlo, monospace; border: 1px solid var(--line); 
       plain('span', ' · '), text('span', ad.format), plain('span', ' · '), text('span', item.element));
     renderPayload(item.payload);
     $('question').textContent = item.question.instructions || item.question_id;
-    $('qid').textContent = item.question_id + (item.routed_to === 'human' ? ' (routed for review)' : '');
+    const routed = item.routed_to === 'human' ? ' (routed for review)' : '';
+    $('qid').textContent = (item.question.instructions ? item.question_id : '') + routed;
     const conf = item.answer.confidence == null ? '' : ' (confidence ' + Number(item.answer.confidence).toFixed(2) + ')';
     const match = item.options.find((o) => same(o.key, item.answer.label));
     $('answer').textContent = (match ? optionLabel(item, match) : show(item.answer.label)) + conf;
