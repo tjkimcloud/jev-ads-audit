@@ -156,15 +156,18 @@ def _no_constants(name: str) -> Any:
 def parse_raw_ads(data: bytes) -> list[RawAd]:
     """Parse and validate one RawAd or a JSON list of them.
 
-    Raises RawRecordError for malformed JSON or a duplicate key, pydantic.ValidationError for
+    The bytes must be UTF-8 (a BOM is allowed). Raises RawRecordError for non-UTF-8 text,
+    malformed JSON or a duplicate key, pydantic.ValidationError for
     schema errors (for a list, error locations start with the item index).
     """
     try:
-        parsed = json.loads(data, object_pairs_hook=_no_duplicate_keys, parse_constant=_no_constants)
-    except json.JSONDecodeError as e:
-        raise RawRecordError(f"invalid JSON at line {e.lineno}, column {e.colno}: {e.msg}") from None
+        text = data.decode("utf-8-sig")
     except UnicodeDecodeError:
         raise RawRecordError("not UTF-8 text") from None
+    try:
+        parsed = json.loads(text, object_pairs_hook=_no_duplicate_keys, parse_constant=_no_constants)
+    except json.JSONDecodeError as e:
+        raise RawRecordError(f"invalid JSON at line {e.lineno}, column {e.colno}: {e.msg}") from None
     if isinstance(parsed, list):
         return _MANY.validate_python(parsed)
     return [_ONE.validate_python(parsed)]

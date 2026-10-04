@@ -221,3 +221,22 @@ def test_ad_pages_one_link_per_variant_kind_and_card(conn):
         conn.execute(insert, ("linkedin:1#v0/a0", "destination"))
     with pytest.raises(sqlite3.IntegrityError):
         conn.execute(insert, ("linkedin:1#v0/a9", "destination"))
+
+
+def test_current_views_follow_the_newest_observation(conn):
+    _run(conn, "r1")
+    _run(conn, "r2")
+    _ad(conn)
+    conn.execute("UPDATE ads SET last_observed_run = 'r2', last_collected_at = 't2'")
+    rows = [("linkedin:1#v0", 0, "r2", "t2"), ("linkedin:1#v1", 1, "r2", "t1"), ("linkedin:1#v2", 2, "r1", "t2")]
+    for vid, i, run, at in rows:
+        conn.execute(
+            "INSERT INTO variants (variant_id, record_id, version_index, last_observed_run, last_collected_at) "
+            "VALUES (?, 'linkedin:1', ?, ?, ?)", (vid, i, run, at),
+        )
+        conn.execute(
+            "INSERT INTO assets (asset_id, record_id, variant_id, kind, position, last_observed_run, last_collected_at) "
+            "VALUES (?, 'linkedin:1', ?, 'image', 0, ?, ?)", (f"{vid}/a0", vid, run, at),
+        )
+    assert [r[0] for r in conn.execute("SELECT variant_id FROM current_variants")] == ["linkedin:1#v0"]
+    assert [r[0] for r in conn.execute("SELECT asset_id FROM current_assets")] == ["linkedin:1#v0/a0"]

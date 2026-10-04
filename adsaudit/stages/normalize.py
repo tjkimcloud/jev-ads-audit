@@ -21,9 +21,13 @@ Re-seeing an ad:
   `ads.last_collected_at`) refreshes the ad's fields, `last_observed_run`, the raw path, and its
   variants and assets, which get `last_observed_run` = this run. A None never wipes a stored
   `still_active`, `sub_platform`, `paid_by` or `library_url`.
-- An older observation (earlier `collected_at`) only merges the dates; it changes nothing else.
-- "Current" variants and assets are those whose `last_observed_run` equals the ad's. Variants or
-  assets a newer observation no longer shows stay in the table with an older run.
+- An older observation (earlier `collected_at`) only merges the dates; it changes nothing else
+  and is counted as `stale`.
+- Variants and assets of the newest observation get `last_observed_run` = this run and
+  `last_collected_at` = its collected_at. "Current" means both equal the ad's: use the
+  `current_variants` / `current_assets` views. That holds even when one run sees an ad twice
+  (two files, or twice in one file): the older observation's variants stop being current.
+  Observations with the same collected_at count as one snapshot.
 - Asset media columns (path, hashes, vision, code features) belong to later stages and are kept
   on update, unless the asset's `source_url` changed: then they are reset to NULL (and OCR text
   and transcript too, unless the new observation provides them).
@@ -63,6 +67,7 @@ class NormalizeReport:
     updated: int = 0
     invalid: int = 0  # files that failed validation (all their records skipped)
     skipped_unverified: int = 0  # records whose advertiser ID isn't listed in the workspace
+    stale: int = 0  # observations older than the stored one: only their dates were merged
     failed: int = 0  # files not stored for other reasons: symlink, too large, unreadable, archive, constraint
     unverified: list[str] = field(default_factory=list)  # stored "platform:id"s marked verified: false
 
@@ -194,15 +199,16 @@ _DATES_ONLY = f"UPDATE ads SET {_MERGE_DATES} WHERE record_id = :record_id"
 _UPSERT_VARIANT = """
     INSERT INTO variants (
         variant_id, record_id, version_index, body, headline, description, cta_text, display_url,
-        destination_url_raw, destination_url_clean, primary_text_cutoff, last_observed_run)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        destination_url_raw, destination_url_clean, primary_text_cutoff, last_observed_run, last_collected_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT (variant_id) DO UPDATE SET
         body = excluded.body, headline = excluded.headline, description = excluded.description,
         cta_text = excluded.cta_text, display_url = excluded.display_url,
         destination_url_raw = excluded.destination_url_raw,
         destination_url_clean = excluded.destination_url_clean,
         primary_text_cutoff = excluded.primary_text_cutoff,
-        last_observed_run = excluded.last_observed_run
+        last_observed_run = excluded.last_observed_run,
+        last_collected_at = excluded.last_collected_at
 """
 
 # In an upsert's SET, `assets.x` is the stored (old) value; all expressions see the old row.
@@ -211,8 +217,8 @@ _MEDIA_COLUMNS = ("path", "thumb_path", "sha256", "phash", "vision_desc", "visio
 _UPSERT_ASSET = f"""
     INSERT INTO assets (
         asset_id, record_id, variant_id, kind, position, source_url, card_headline, card_destination_url,
-        width, height, aspect_ratio, duration_s, transcript, ocr_text, last_observed_run)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        width, height, aspect_ratio, duration_s, transcript, ocr_text, last_observed_run, last_collected_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT (asset_id) DO UPDATE SET
         kind = excluded.kind, position = excluded.position, source_url = excluded.source_url,
         card_headline = excluded.card_headline, card_destination_url = excluded.card_destination_url,
@@ -221,14 +227,15 @@ _UPSERT_ASSET = f"""
         transcript = COALESCE(excluded.transcript, CASE WHEN {_SAME_SOURCE} THEN assets.transcript END),
         ocr_text = COALESCE(excluded.ocr_text, CASE WHEN {_SAME_SOURCE} THEN assets.ocr_text END),
         {", ".join(f"{c} = CASE WHEN {_SAME_SOURCE} THEN assets.{c} END" for c in _MEDIA_COLUMNS)},
-        last_observed_run = excluded.last_observed_run
+        last_observed_run = excluded.last_observed_run,
+        last_collected_at = excluded.last_collected_at
 """
 
 
 def _store_ad(
     conn: sqlite3.Connection, ad: RawAd, adv: _Advertiser, run_id: str, raw_path: str, raw_sha256: str
-) -> bool:
-    """Insert or refresh one ad with its variants and assets. Returns True if it was new."""
+) -> str:
+    """Insert or refresh one ad with its variants and assets. Returns "inserted", "updated" or "stale"."""
     record_id = ad.record_id
     collected_at = _utc_iso(ad.provenance.collected_at)
     params = {
@@ -245,7 +252,7 @@ def _store_ad(
         conn.execute(_INSERT_AD, params)
     elif row["last_collected_at"] is not None and collected_at < row["last_collected_at"]:
         conn.execute(_DATES_ONLY, params)  # an older observation: only its dates can add information
-        return False
+        return "stale"
     else:
         conn.execute(_REFRESH_AD, params)
 
@@ -256,7 +263,7 @@ def _store_ad(
             (
                 variant_id, record_id, vi, variant.body, variant.headline, variant.description, variant.cta_text,
                 variant.display_url, variant.destination_url, clean_url(variant.destination_url),
-                variant.primary_text_cutoff, run_id,
+                variant.primary_text_cutoff, run_id, collected_at,
             ),
         )
         for ai, asset in enumerate(variant.assets):
@@ -266,10 +273,10 @@ def _store_ad(
                 (
                     f"{variant_id}/a{ai}", record_id, variant_id, asset.kind, asset.position, asset.source_url,
                     asset.headline, asset.destination_url, asset.width, asset.height, ratio, asset.duration_s,
-                    asset.transcript, asset.ocr_text, run_id,
+                    asset.transcript, asset.ocr_text, run_id, collected_at,
                 ),
             )
-    return row is None
+    return "inserted" if row is None else "updated"
 
 
 def _fail(conn: sqlite3.Connection, report: NormalizeReport, run_id: str, name: str, error: str) -> None:
@@ -338,15 +345,16 @@ def normalize(conn: sqlite3.Connection, ws: Workspace, raw_dir: Path, run_id: st
 
         try:
             with transaction(conn):
-                inserted = 0
+                outcomes = []
                 for ad, adv in known:
                     _upsert_advertiser(conn, ad.platform, ad.advertiser.platform_id, adv)
-                    inserted += _store_ad(conn, ad, adv, run_id, raw_rel, digest)
+                    outcomes.append(_store_ad(conn, ad, adv, run_id, raw_rel, digest))
         except sqlite3.IntegrityError as e:
             _fail(conn, report, run_id, path.name, f"database constraint: {e}")
             continue
-        report.inserted += inserted
-        report.updated += len(known) - inserted
+        report.inserted += outcomes.count("inserted")
+        report.updated += outcomes.count("updated")
+        report.stale += outcomes.count("stale")
         unverified.update(f"{ad.platform}:{ad.advertiser.platform_id}" for ad, adv in known if not adv.verified)
 
     report.unverified = sorted(unverified)
