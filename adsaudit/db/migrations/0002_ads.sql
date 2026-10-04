@@ -4,7 +4,10 @@
 --
 -- "Current" rows: variants and assets are never deleted, so a variant or asset that a later
 -- observation no longer shows stays in the table. The current ones are those whose
--- last_observed_run equals their ad's last_observed_run.
+-- last_observed_run AND last_collected_at both equal their ad's (the ad's newest observation).
+-- Use the current_variants / current_assets views below rather than repeating that rule.
+-- Two observations of one ad with the same collected_at count as one snapshot: the variants of
+-- both stay current.
 
 CREATE TABLE advertisers (
     brand       TEXT NOT NULL,
@@ -58,6 +61,7 @@ CREATE TABLE variants (
     destination_url_clean TEXT,
     primary_text_cutoff   INTEGER,  -- char index of the "see more" point, or NULL
     last_observed_run     TEXT REFERENCES runs(run_id),
+    last_collected_at     TEXT,  -- collected_at of the newest observation that showed this variant
     UNIQUE (record_id, version_index)
 );
 
@@ -84,7 +88,8 @@ CREATE TABLE assets (
     vision_model   TEXT,
     vision_version TEXT,
     code_features  TEXT,  -- JSON
-    last_observed_run TEXT REFERENCES runs(run_id)
+    last_observed_run TEXT REFERENCES runs(run_id),
+    last_collected_at TEXT  -- collected_at of the newest observation that showed this asset
 );
 
 CREATE TABLE pages (
@@ -186,3 +191,12 @@ CREATE INDEX idx_judgments_confidence ON judgments(confidence);
 CREATE INDEX idx_judgments_routed ON judgments(routed_to);
 CREATE INDEX idx_judgments_run ON judgments(run_id);
 CREATE INDEX idx_reviews_judgment ON reviews(judgment_id);
+
+-- The variants and assets shown by each ad's newest observation.
+CREATE VIEW current_variants AS
+    SELECT v.* FROM variants v JOIN ads a ON a.record_id = v.record_id
+    WHERE v.last_observed_run = a.last_observed_run AND v.last_collected_at = a.last_collected_at;
+
+CREATE VIEW current_assets AS
+    SELECT s.* FROM assets s JOIN ads a ON a.record_id = s.record_id
+    WHERE s.last_observed_run = a.last_observed_run AND s.last_collected_at = a.last_collected_at;

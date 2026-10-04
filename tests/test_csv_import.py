@@ -160,3 +160,16 @@ def test_written_json_is_canonical(tmp_path):
     (path,) = (tmp_path / "out").glob("*.json")
     data = json.loads(path.read_text(encoding="utf-8"))
     assert data["provenance"]["filters"] == {"file": "ads.csv"}
+
+
+def test_case_collision_with_a_file_already_in_out_dir(tmp_path):
+    out = tmp_path / "out"
+    csv_to_raw(_write(tmp_path / "one.csv", [_row(library_id="ABC")]), "google", out)
+    assert [p.name for p in out.iterdir()] == ["google_ABC.json"]
+    csv_to_raw(_write(tmp_path / "two.csv", [_row(library_id="abc")]), "google", out)
+    names = sorted(p.name for p in out.iterdir())
+    assert len(names) == 2 and "google_ABC.json" in names
+    assert set(_ads(out)) == {"ABC", "abc"}
+    # Re-importing the same ad overwrites its own file.
+    csv_to_raw(_write(tmp_path / "one.csv", [_row(library_id="ABC", body="Updated")]), "google", out)
+    assert len(list(out.iterdir())) == 2 and _ads(out)["ABC"].variants[0].body == "Updated"
