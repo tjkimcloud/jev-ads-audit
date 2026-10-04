@@ -1,0 +1,312 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>adsaudit review</title>
+<style>
+:root {
+  --bg: #f7f7f5; --panel: #ffffff; --ink: #1d1d1b; --muted: #6b6b66; --line: #deddd8;
+  --accent: #1f5fbf; --accent-ink: #ffffff; --ok: #1d7a46; --warn: #a3541b; --sel: #e6eefb;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #161615; --panel: #1f1f1d; --ink: #ecebe6; --muted: #a3a29b; --line: #3a3a36;
+    --accent: #7aa7ee; --accent-ink: #10131a; --ok: #6cc795; --warn: #e3a06a; --sel: #23324a;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--ink);
+  font: 15px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+header { display: flex; flex-wrap: wrap; gap: 8px 20px; align-items: baseline;
+  padding: 12px 20px; border-bottom: 1px solid var(--line); background: var(--panel); }
+header h1 { font-size: 16px; margin: 0; }
+main { max-width: 980px; margin: 0 auto; padding: 16px; display: grid; gap: 16px;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+@media (max-width: 760px) { main { grid-template-columns: minmax(0, 1fr); } }
+section { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 14px 16px; }
+h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 0 0 8px; }
+.u { unicode-bidi: isolate; white-space: pre-wrap; overflow-wrap: anywhere; }
+.muted { color: var(--muted); }
+.meta { font-size: 13px; color: var(--muted); }
+dl { margin: 0; }
+dt { font-size: 12px; color: var(--muted); margin-top: 10px; }
+dt:first-child { margin-top: 0; }
+dd { margin: 2px 0 0; }
+.question { font-size: 16px; font-weight: 600; margin: 0 0 4px; }
+.answer { font-size: 18px; font-weight: 600; margin: 4px 0 8px; }
+table { border-collapse: collapse; width: 100%; font-size: 14px; }
+td { padding: 3px 6px; border-bottom: 1px solid var(--line); vertical-align: top; }
+td.p { text-align: right; font-variant-numeric: tabular-nums; width: 5em; }
+ol.opts { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+ol.opts button { width: 100%; text-align: left; display: flex; gap: 10px; align-items: baseline;
+  padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel);
+  color: var(--ink); font: inherit; cursor: pointer; }
+ol.opts button.selected { background: var(--sel); border-color: var(--accent); }
+ol.opts .num { font-variant-numeric: tabular-nums; color: var(--muted); min-width: 1.2em; }
+ol.opts .jev { margin-left: auto; font-size: 12px; color: var(--ok); white-space: nowrap; }
+ol.opts .desc { display: block; font-size: 13px; color: var(--muted); }
+textarea { width: 100%; min-height: 60px; font: inherit; color: var(--ink); background: var(--bg);
+  border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; margin-top: 10px; }
+.actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.actions button { font: inherit; padding: 7px 14px; border-radius: 6px; cursor: pointer;
+  border: 1px solid var(--line); background: var(--panel); color: var(--ink); }
+.actions button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+.actions button:disabled { opacity: .45; cursor: default; }
+kbd { font: 12px ui-monospace, Menlo, monospace; border: 1px solid var(--line); border-radius: 3px; padding: 0 4px; }
+#status { min-height: 1.5em; margin-top: 8px; font-size: 14px; }
+#status.error { color: var(--warn); }
+.full { grid-column: 1 / -1; }
+.hidden { display: none; }
+</style>
+</head>
+<body>
+<header>
+  <h1>adsaudit review</h1>
+  <span class="meta">Reviewer: <span id="reviewer" class="u"></span></span>
+  <span class="meta" id="progress"></span>
+  <span class="meta"><kbd>1</kbd>–<kbd>9</kbd> choose · <kbd>Enter</kbd> confirm or correct · <kbd>S</kbd> skip · <kbd>N</kbd> note</span>
+</header>
+<main>
+  <section id="done" class="full hidden"><p>Queue finished. Close this tab and stop the server with Ctrl-C.</p></section>
+  <section id="ad">
+    <h2>What Jev saw</h2>
+    <p class="meta" id="adinfo"></p>
+    <dl id="payload"></dl>
+  </section>
+  <section id="judgment">
+    <h2>Question</h2>
+    <p class="question u" id="question"></p>
+    <p class="meta u" id="qid"></p>
+    <h2>Jev's answer</h2>
+    <p class="answer u" id="answer"></p>
+    <table><tbody id="top"></tbody></table>
+  </section>
+  <section id="review" class="full">
+    <h2>Your answer</h2>
+    <ol class="opts" id="options"></ol>
+    <textarea id="note" maxlength="2000" placeholder="Note (optional)"></textarea>
+    <div class="actions">
+      <button id="confirm" class="primary" type="button">Confirm Jev (Enter)</button>
+      <button id="correct" type="button" disabled>Save correction (Enter)</button>
+      <button id="skip" type="button">Skip (S)</button>
+    </div>
+    <p id="status" role="status"></p>
+  </section>
+</main>
+<script>
+'use strict';
+(function () {
+  const TOKEN_HEADER = 'X-Adsaudit-Token';
+  const $ = (id) => document.getElementById(id);
+
+  function readToken() {
+    const fromHash = new URLSearchParams(location.hash.slice(1)).get('token');
+    if (fromHash) {
+      try { sessionStorage.setItem('adsaudit-token', fromHash); } catch (e) { /* private mode */ }
+      history.replaceState(null, '', location.pathname);
+      return fromHash;
+    }
+    try { return sessionStorage.getItem('adsaudit-token') || ''; } catch (e) { return ''; }
+  }
+  const token = readToken();
+
+  const state = { queue: [], pos: 0, item: null, selected: null, busy: false };
+
+  // Every untrusted string goes through textContent, in a bidi-isolated element.
+  function text(tag, value, cls) {
+    const node = document.createElement(tag);
+    node.className = cls ? 'u ' + cls : 'u';
+    node.dir = 'auto';
+    node.textContent = value == null ? '' : String(value);
+    return node;
+  }
+  function plain(tag, value, cls) {
+    const node = document.createElement(tag);
+    if (cls) node.className = cls;
+    node.textContent = value;
+    return node;
+  }
+  function show(value) {
+    if (value === true) return 'yes';
+    if (value === false) return 'no';
+    return typeof value === 'string' ? value : JSON.stringify(value, null, 2);
+  }
+  function same(a, b) { return JSON.stringify(a) === JSON.stringify(b); }
+  function setStatus(message, isError) {
+    const s = $('status');
+    s.textContent = message || '';
+    s.className = isError ? 'error' : '';
+  }
+
+  async function api(path, body) {
+    const opts = { headers: {}, cache: 'no-store', credentials: 'omit' };
+    opts.headers[TOKEN_HEADER] = token;
+    if (body !== undefined) {
+      opts.method = 'POST';
+      opts.headers['Content-Type'] = 'application/json';
+      opts.body = JSON.stringify(body);
+    }
+    const resp = await fetch(path, opts);
+    let data = null;
+    try { data = await resp.json(); } catch (e) { data = null; }
+    if (!resp.ok) throw new Error((data && data.error) || ('HTTP ' + resp.status));
+    return data;
+  }
+
+  function optionLabel(item, opt) {
+    if (item.type === 'score') return opt.key + ' · ' + opt.label;
+    return opt.label;
+  }
+
+  function renderPayload(payload) {
+    const dl = $('payload');
+    dl.replaceChildren();
+    if (payload && typeof payload === 'object' && !Array.isArray(payload)) {
+      for (const [key, value] of Object.entries(payload)) {
+        dl.append(text('dt', key), text('dd', show(value)));
+      }
+    } else {
+      dl.append(text('dd', show(payload)));
+    }
+  }
+
+  function renderOptions() {
+    const item = state.item;
+    const list = $('options');
+    list.replaceChildren();
+    item.options.forEach((opt, i) => {
+      const li = document.createElement('li');
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      if (state.selected !== null && same(state.selected, opt.key)) btn.classList.add('selected');
+      btn.append(plain('span', i < 9 ? String(i + 1) : '', 'num'));
+      const body = document.createElement('span');
+      body.append(text('span', optionLabel(item, opt)));
+      if (opt.description) body.append(text('span', opt.description, 'desc'));
+      btn.append(body);
+      if (same(opt.key, item.answer.label)) btn.append(plain('span', 'Jev', 'jev'));
+      btn.addEventListener('click', () => select(i));
+      li.append(btn);
+      list.append(li);
+    });
+    const differs = state.selected !== null && !same(state.selected, item.answer.label);
+    $('correct').disabled = !differs;
+    $('confirm').disabled = differs;
+  }
+
+  function render() {
+    const item = state.item;
+    $('progress').textContent = (state.pos + 1) + ' of ' + state.queue.length;
+    const ad = item.ad;
+    const info = $('adinfo');
+    info.replaceChildren(text('span', ad.brand), plain('span', ' · '), text('span', ad.platform),
+      plain('span', ' · '), text('span', ad.format), plain('span', ' · '), text('span', item.element));
+    renderPayload(item.payload);
+    $('question').textContent = item.question.instructions || item.question_id;
+    $('qid').textContent = item.question_id + (item.routed_to === 'human' ? ' (routed for review)' : '');
+    const conf = item.answer.confidence == null ? '' : ' (confidence ' + Number(item.answer.confidence).toFixed(2) + ')';
+    const match = item.options.find((o) => same(o.key, item.answer.label));
+    $('answer').textContent = (match ? optionLabel(item, match) : show(item.answer.label)) + conf;
+    const top = $('top');
+    top.replaceChildren();
+    for (const t of item.answer.top) {
+      const tr = document.createElement('tr');
+      const label = item.type === 'score' ? t.key + ' · ' + t.label : t.label;
+      const p = plain('td', (100 * Number(t.p)).toFixed(1) + '%', 'p');
+      const name = document.createElement('td');
+      name.append(text('span', label));
+      tr.append(name, p);
+      top.append(tr);
+    }
+    $('note').value = '';
+    renderOptions();
+  }
+
+  async function load() {
+    if (state.pos >= state.queue.length) {
+      for (const id of ['ad', 'judgment', 'review']) $(id).classList.add('hidden');
+      $('done').classList.remove('hidden');
+      $('progress').textContent = state.queue.length + ' of ' + state.queue.length;
+      return;
+    }
+    state.selected = null;
+    try {
+      state.item = await api('/api/judgment/' + encodeURIComponent(state.queue[state.pos]));
+    } catch (e) {
+      setStatus('Skipping an item that could not be loaded: ' + e.message, true);
+      state.pos += 1;
+      return load();
+    }
+    render();
+  }
+
+  function select(i) {
+    if (!state.item || i >= state.item.options.length) return;
+    state.selected = state.item.options[i].key;
+    renderOptions();
+  }
+
+  async function submit(decision) {
+    if (!state.item || state.busy) return;
+    const body = { judgment_id: state.item.judgment_id, decision: decision };
+    const note = $('note').value.trim();
+    if (note) body.note = note;
+    if (decision === 'correct') {
+      const c = {};
+      c[state.item.type] = state.selected;
+      body.corrected_answer = c;
+    }
+    state.busy = true;
+    try {
+      await api('/api/review', body);
+      setStatus('Saved: ' + decision + '.');
+      state.pos += 1;
+      await load();
+    } catch (e) {
+      setStatus('Not saved: ' + e.message, true);
+    } finally {
+      state.busy = false;
+    }
+  }
+
+  function enter() {
+    if (!state.item) return;
+    const differs = state.selected !== null && !same(state.selected, state.item.answer.label);
+    submit(differs ? 'correct' : 'confirm');
+  }
+
+  $('confirm').addEventListener('click', () => submit('confirm'));
+  $('correct').addEventListener('click', () => submit('correct'));
+  $('skip').addEventListener('click', () => submit('skip'));
+
+  document.addEventListener('keydown', (ev) => {
+    const typing = ev.target && (ev.target.tagName === 'TEXTAREA' || ev.target.tagName === 'INPUT');
+    if (typing) {
+      if (ev.key === 'Escape') ev.target.blur();
+      else if (ev.key === 'Enter' && (ev.metaKey || ev.ctrlKey)) { ev.preventDefault(); enter(); }
+      return;
+    }
+    if (ev.metaKey || ev.ctrlKey || ev.altKey) return;
+    if (ev.key >= '1' && ev.key <= '9') { select(Number(ev.key) - 1); ev.preventDefault(); }
+    else if (ev.key === 'Enter') { ev.preventDefault(); enter(); }
+    else if (ev.key === 's' || ev.key === 'S') { ev.preventDefault(); submit('skip'); }
+    else if (ev.key === 'n' || ev.key === 'N') { ev.preventDefault(); $('note').focus(); }
+  });
+
+  (async function start() {
+    if (!token) { setStatus('Missing session token: open the URL printed by `adsaudit review`.', true); return; }
+    try {
+      const session = await api('/api/session');
+      $('reviewer').textContent = session.reviewer;
+      state.queue = session.queue;
+      await load();
+    } catch (e) {
+      setStatus('Could not start: ' + e.message, true);
+    }
+  })();
+})();
+</script>
+</body>
+</html>
