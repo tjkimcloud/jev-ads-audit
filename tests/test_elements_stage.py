@@ -280,9 +280,11 @@ def test_only_current_variants_and_assets(setup):
     run2 = start_run(conn, ws.name, "competitor", {"stages": ["normalize"]})
     # A later observation of the two-variant search ad saw only v0; of linkedin 001, a new asset set.
     record = "google:CR00000000000000000001"
-    conn.execute("UPDATE ads SET last_observed_run = ? WHERE record_id IN (?, 'linkedin:700000001')", (run2, record))
-    conn.execute("UPDATE variants SET last_observed_run = ? WHERE variant_id IN (?, 'linkedin:700000001#v0')",
-                 (run2, f"{record}#v0"))
+    newer = "2026-10-02T12:00:00.000000+00:00"
+    conn.execute("UPDATE ads SET last_observed_run = ?, last_collected_at = ? WHERE record_id IN (?, 'linkedin:700000001')",
+                 (run2, newer, record))
+    conn.execute("UPDATE variants SET last_observed_run = ?, last_collected_at = ? "
+                 "WHERE variant_id IN (?, 'linkedin:700000001#v0')", (run2, newer, f"{record}#v0"))
     report = build_elements(conn, ws, run_id, ws_root=root)
     units = {r[0] for r in conn.execute("SELECT DISTINCT unit_id FROM elements WHERE record_id = ?", (record,))}
     assert units == {f"{record}#v0"}

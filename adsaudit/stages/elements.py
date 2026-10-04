@@ -4,9 +4,9 @@ One unit per current variant (`unit_id = variant_id`); near-duplicate merging is
 gets eight rows (`adsaudit.elements.extract.ELEMENTS`). Payload shapes are documented in the
 `adsaudit.elements` package docstring.
 
-- Current only: variants and assets whose `last_observed_run` equals their ad's (see
-  `_CURRENT_VARIANTS` / `_CURRENT_ASSETS`). Rows for variants that stopped being current are
-  left as they are; nothing is deleted.
+- Current only: the `current_variants` / `current_assets` views (migration 0002: shown by the
+  ad's newest observation). Element rows for variants that stopped being current are left as
+  they are; nothing is deleted.
 - Storage: `payload` and `candidates` are canonical JSON (sorted keys, compact, UTF-8), and
   `payload_sha256` is the SHA-256 of the stored payload text (NULL when skipped). Rows are
   upserted with `ON CONFLICT DO UPDATE`, never `INSERT OR REPLACE`, so judgments keep pointing at
@@ -61,23 +61,21 @@ class ElementsReport:
     skipped: dict[str, int] = field(default_factory=dict)  # element rows per skipped_reason
 
 
-# --- current variants and assets: the one place that defines "current" ------------------------
+# --- current variants and assets (the views in 0002 define "current") -------------------------
 
 _CURRENT_VARIANTS = """
     SELECT v.variant_id, v.record_id, v.body, v.headline, v.description, v.cta_text, v.display_url,
            COALESCE(v.destination_url_clean, v.destination_url_raw) AS destination_url, v.primary_text_cutoff,
-           a.platform, a.sub_platform, a.format, a.brand, a.is_subject_brand, a.is_lead_form,
-           a.last_observed_run AS ad_run
-    FROM variants v JOIN ads a ON a.record_id = v.record_id
-    WHERE v.last_observed_run = a.last_observed_run
+           a.platform, a.sub_platform, a.format, a.brand, a.is_subject_brand, a.is_lead_form
+    FROM current_variants v JOIN ads a ON a.record_id = v.record_id
     ORDER BY v.variant_id
 """
 
 _CURRENT_ASSETS = """
     SELECT kind, position, width, height, aspect_ratio, duration_s, transcript, ocr_text,
            card_headline, card_destination_url
-    FROM assets
-    WHERE variant_id = ? AND last_observed_run = ?
+    FROM current_assets
+    WHERE variant_id = ?
     ORDER BY position, asset_id
 """
 
@@ -86,7 +84,7 @@ def _current_units(conn: sqlite3.Connection) -> list[UnitIn]:
     units = []
     for v in conn.execute(_CURRENT_VARIANTS).fetchall():
         assets = tuple(
-            AssetIn(**dict(a)) for a in conn.execute(_CURRENT_ASSETS, (v["variant_id"], v["ad_run"])).fetchall()
+            AssetIn(**dict(a)) for a in conn.execute(_CURRENT_ASSETS, (v["variant_id"],)).fetchall()
         )
         units.append(
             UnitIn(
