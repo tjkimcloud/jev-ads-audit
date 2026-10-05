@@ -19,6 +19,7 @@ WORKSPACE = {
         {"name": "Globex Leads", "role": "competitor"},
     ],
     "channels": ["linkedin", "meta"],
+    "providers": {"judge": "typesafe"},
     "review_capacity_minutes": 45,
     "digest_owner": "Pat Example",
 }

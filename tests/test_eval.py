@@ -389,3 +389,65 @@ def test_eval_with_no_reviews_still_writes_a_report(conn, tmp_path):
 def test_module_exports():
     assert eval_stage.EvalReport is not None
     assert RUN != EVAL_RUN
+
+
+# --- security review follow-ups ------------------------------------------------------------------
+
+
+def test_repeat_pins_the_workspace_judge_provider(reviewed, tmp_path, monkeypatch):
+    _no_network(monkeypatch)
+    seen = []
+
+    def call(state, questions, **kwargs):
+        seen.append(kwargs.get("provider"))
+        return _fake_call(_flip_answers, [])(state, questions)
+
+    run_eval(reviewed, _ws(), EVAL_RUN, ws_root=tmp_path, repeat=1, confirm=True,
+             requests_for=_requests_for, call=call)
+    assert seen == ["typesafe"]
+    providers = {r[0] for r in reviewed.execute("SELECT provider FROM costs WHERE run_id = ?", (EVAL_RUN,))}
+    assert providers == {"jev"}
+
+
+def test_repeat_needs_a_judge_provider(reviewed, tmp_path, monkeypatch):
+    _no_network(monkeypatch)
+    calls = []
+    with pytest.raises(UserError):
+        run_eval(reviewed, _ws(providers={}), EVAL_RUN, ws_root=tmp_path, repeat=1, confirm=True,
+                 requests_for=_requests_for, call=_fake_call(_flip_answers, calls))
+    assert calls == []
+
+
+def test_repeat_skips_and_counts_model_mismatches(reviewed, tmp_path, monkeypatch):
+    _no_network(monkeypatch)
+
+    def other_model(state, questions, **kwargs):
+        return JevResult(answers=_flip_answers(state, questions), model="jev-1.13.1", input_tokens=500,
+                         attempts=1, latency_ms=3, provider="typesafe")
+
+    report = run_eval(reviewed, _ws(), EVAL_RUN, ws_root=tmp_path, repeat=2, confirm=True, seed=5,
+                      requests_for=_requests_for, call=other_model)
+    assert report.repeat == []
+    assert report.repeat_model_mismatches > 0
+    assert "model mismatch" in report.report_path.read_text(encoding="utf-8")
+
+
+def test_score_calibration_uses_probability_of_the_rounded_level(conn, tmp_path):
+    v = add_ad(conn, "linkedin:1")
+    s = add_element(conn, v, "hook", {"hook_text": "x"})
+    answer = score_answer(1.0, {"0": 0.45, "1": 0.1, "2": 0.45}, {"0": "a", "1": "b", "2": "c"})
+    answer["confidence"] = 0.45
+    jid = add_judgment(conn, v, "hook", "hook_specificity", answer, state_sha256=s, confidence=0.45)
+    add_review(conn, jid, "confirm")
+    report = run_eval(conn, _ws(), EVAL_RUN, ws_root=tmp_path)
+    [bucket] = report.calibration
+    assert (bucket.lo, bucket.hi) == (0.1, 0.2)
+    assert bucket.mean_confidence == pytest.approx(0.1)
+
+
+def test_report_counts_reviews_superseded_by_newer_judgments(reviewed, tmp_path):
+    report = run_eval(reviewed, _ws(), EVAL_RUN, ws_root=tmp_path)
+    assert report.superseded_reviews == 1  # the stale hook_type judgment
+    assert "1 reviewed judgments were excluded because a newer judgment superseded them" in (
+        report.report_path.read_text(encoding="utf-8")
+    )

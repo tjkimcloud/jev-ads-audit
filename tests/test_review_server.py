@@ -330,3 +330,64 @@ def test_index_html_uses_no_html_injection_apis():
     assert not re.search(r"(https?:)?//[a-z0-9.-]+\.[a-z]{2,}", html, re.I), "no external URLs or CDNs"
     assert "style=" not in html  # inline style attributes would need 'unsafe-inline'
     assert not re.search(r"\son[a-z]+=", html), "no inline event handlers"
+
+
+def test_server_is_threaded_with_daemon_threads_and_handler_timeout(srv):
+    from http.server import ThreadingHTTPServer
+
+    assert isinstance(srv, ThreadingHTTPServer)
+    assert srv.daemon_threads is True
+    assert review_server._Handler.timeout == 10
+
+
+def test_idle_and_slow_clients_do_not_block_other_requests(srv, ids):
+    import socket
+    import time
+
+    port = srv.server_address[1]
+    idle = socket.create_connection(("127.0.0.1", port), timeout=5)  # connects, sends nothing
+    slow = socket.create_connection(("127.0.0.1", port), timeout=5)  # promises 100 bytes, sends 1
+    try:
+        slow.sendall(
+            (
+                f"POST /api/review HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n{TOKEN_HEADER}: {srv.token}\r\n"
+                "Content-Type: application/json\r\nContent-Length: 100\r\n\r\n{"
+            ).encode()
+        )
+        started = time.monotonic()
+        status, _, _ = _request(srv, "GET", "/api/session")
+        assert status == 200
+        assert time.monotonic() - started < 2
+    finally:
+        idle.close()
+        slow.close()
+
+
+@pytest.mark.parametrize("jid", ["9223372036854775807", "9223372036854775808", "99999999999999999999", "0"])
+def test_judgment_id_is_bounded(srv, jid):
+    assert _request(srv, "GET", f"/api/judgment/{jid}")[0] == 404
+
+
+def test_post_judgment_id_out_of_range_is_400(srv, ws_root):
+    for jid in (0, -1, 2**63):
+        assert _request(srv, "POST", "/api/review", body={"judgment_id": jid, "decision": "confirm"})[0] == 400
+    assert _reviews(ws_root) == []
+
+
+def test_unexpected_errors_return_json_500_without_details(srv, ids, monkeypatch):
+    def boom(*a, **k):
+        raise RuntimeError("secret detail /Users/someone/path")
+
+    monkeypatch.setattr(review_server.ReviewServer, "judgment", boom)
+    monkeypatch.setattr(review_server.ReviewServer, "add_review", boom)
+    status, headers, body = _request(srv, "GET", f"/api/judgment/{ids['choice']}")
+    assert status == 500 and headers["Content-Type"] == "application/json"
+    assert b"secret" not in body and b"Traceback" not in body
+    status, _, body = _request(srv, "POST", "/api/review", body={"judgment_id": ids["choice"], "decision": "confirm"})
+    assert status == 500 and b"secret" not in body and "error" in json.loads(body)
+
+
+def test_index_html_answer_label_isolated_and_enter_respects_focused_buttons():
+    html = resources.files("adsaudit.review").joinpath("static/index.html").read_text(encoding="utf-8")
+    assert "$('answer').replaceChildren(text('span'" in html
+    assert "ev.key === 'Enter' && actionButton) return;" in html

@@ -81,7 +81,7 @@ kbd { font: 12px ui-monospace, Menlo, monospace; border: 1px solid var(--line); 
     <p class="question u" id="question"></p>
     <p class="meta u" id="qid"></p>
     <h2>Jev's answer</h2>
-    <p class="answer u" id="answer"></p>
+    <p class="answer" id="answer"></p>
     <table><tbody id="top"></tbody></table>
   </section>
   <section id="review" class="full">
@@ -181,6 +181,7 @@ kbd { font: 12px ui-monospace, Menlo, monospace; border: 1px solid var(--line); 
       const li = document.createElement('li');
       const btn = document.createElement('button');
       btn.type = 'button';
+      btn.classList.add('opt');
       if (state.selected !== null && same(state.selected, opt.key)) btn.classList.add('selected');
       btn.append(plain('span', i < 9 ? String(i + 1) : '', 'num'));
       const body = document.createElement('span');
@@ -210,7 +211,8 @@ kbd { font: 12px ui-monospace, Menlo, monospace; border: 1px solid var(--line); 
     $('qid').textContent = (item.question.instructions ? item.question_id : '') + routed;
     const conf = item.answer.confidence == null ? '' : ' (confidence ' + Number(item.answer.confidence).toFixed(2) + ')';
     const match = item.options.find((o) => same(o.key, item.answer.label));
-    $('answer').textContent = (match ? optionLabel(item, match) : show(item.answer.label)) + conf;
+    // The label is untrusted and gets its own isolated span, so bidi text can't swallow the suffix.
+    $('answer').replaceChildren(text('span', match ? optionLabel(item, match) : show(item.answer.label)), plain('span', conf));
     const top = $('top');
     top.replaceChildren();
     for (const t of item.answer.top) {
@@ -241,6 +243,8 @@ kbd { font: 12px ui-monospace, Menlo, monospace; border: 1px solid var(--line); 
       state.pos += 1;
       return load();
     }
+    // A button focused on the previous item must not catch Enter on this one.
+    if (document.activeElement && document.activeElement.tagName === 'BUTTON') document.activeElement.blur();
     render();
   }
 
@@ -291,6 +295,9 @@ kbd { font: 12px ui-monospace, Menlo, monospace; border: 1px solid var(--line); 
       return;
     }
     if (ev.metaKey || ev.ctrlKey || ev.altKey) return;
+    // Enter on a focused action button (Skip, Save correction...) is that button's own click.
+    const actionButton = ev.target && ev.target.tagName === 'BUTTON' && !ev.target.classList.contains('opt');
+    if (ev.key === 'Enter' && actionButton) return;
     if (ev.key >= '1' && ev.key <= '9') { select(Number(ev.key) - 1); ev.preventDefault(); }
     else if (ev.key === 'Enter') { ev.preventDefault(); enter(); }
     else if (ev.key === 's' || ev.key === 'S') { ev.preventDefault(); submit('skip'); }

@@ -25,6 +25,7 @@ import base64
 import hashlib
 import hmac
 import json
+import logging
 import re
 import secrets
 import sqlite3
@@ -33,7 +34,7 @@ import webbrowser
 from collections.abc import Callable, Mapping
 from contextlib import closing
 from http import HTTPStatus
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib import resources
 from pathlib import Path
 from typing import Any
@@ -61,7 +62,9 @@ MAX_BODY = 64 * 1024
 MAX_NOTE = 2000
 MAX_REVIEWER = 100
 DECISIONS = ("confirm", "correct", "skip")
-_JUDGMENT_PATH = re.compile(r"^/api/judgment/([1-9][0-9]{0,17})$")
+_JUDGMENT_PATH = re.compile(r"^/api/judgment/([1-9][0-9]{0,18})$")
+MAX_ID = 2**63 - 1  # SQLite INTEGER PRIMARY KEY range
+log = logging.getLogger(__name__)
 _REVIEW_KEYS = {"judgment_id", "decision", "corrected_answer", "note"}
 
 
@@ -104,8 +107,18 @@ class _BadRequest(Exception):
         super().__init__(message)
 
 
-class ReviewServer(HTTPServer):
-    """One review session. Each request opens its own short-lived database connection."""
+class ReviewServer(ThreadingHTTPServer):
+    """One review session. Each request runs in its own daemon thread with its own short-lived
+    database connection, so an idle or slow client can't stall the page, and Ctrl-C never waits
+    on a stuck connection.
+
+    Token lifetime: the token is created here and lives only as long as this server object. It
+    appears in the printed URL, so it can linger in the terminal scrollback and in the browser's
+    history (the page strips it from the address bar and keeps it in sessionStorage). Once the
+    server stops it is worthless: a new session gets a new token and nothing else accepts it.
+    """
+
+    daemon_threads = True
 
     def __init__(
         self,
@@ -203,8 +216,8 @@ class ReviewServer(HTTPServer):
         if extra := set(body) - _REVIEW_KEYS:
             raise _BadRequest(HTTPStatus.BAD_REQUEST, f"unexpected fields: {sorted(extra)}")
         judgment_id = body.get("judgment_id")
-        if isinstance(judgment_id, bool) or not isinstance(judgment_id, int):
-            raise _BadRequest(HTTPStatus.BAD_REQUEST, "judgment_id must be an integer")
+        if isinstance(judgment_id, bool) or not isinstance(judgment_id, int) or not 1 <= judgment_id <= MAX_ID:
+            raise _BadRequest(HTTPStatus.BAD_REQUEST, f"judgment_id must be an integer from 1 to {MAX_ID}")
         decision = body.get("decision")
         if decision not in DECISIONS:
             raise _BadRequest(HTTPStatus.BAD_REQUEST, f"decision must be one of {list(DECISIONS)}")
@@ -237,6 +250,7 @@ class ReviewServer(HTTPServer):
 class _Handler(BaseHTTPRequestHandler):
     server: ReviewServer
     server_version = "adsaudit-review"
+    timeout = 10  # seconds a client may stay idle or trickle a body before its socket is dropped
     sys_version = ""
 
     def log_message(self, format: str, *args: Any) -> None:  # noqa: A002 - stdlib signature
@@ -261,6 +275,10 @@ class _Handler(BaseHTTPRequestHandler):
 
     def _error(self, status: HTTPStatus, message: str) -> None:
         self._json(status, {"error": message})
+
+    def _internal_error(self, e: Exception) -> None:
+        log.warning("review server error: %s", type(e).__name__)  # the type only: messages can hold ad text
+        self._error(HTTPStatus.INTERNAL_SERVER_ERROR, "internal server error")
 
     # -- checks ------------------------------------------------------------------------------
 
@@ -312,7 +330,7 @@ class _Handler(BaseHTTPRequestHandler):
                 self._json(HTTPStatus.OK, self.server.session())
             elif path == "/api/review":
                 self._error(HTTPStatus.METHOD_NOT_ALLOWED, "use POST")
-            elif m := _JUDGMENT_PATH.match(path):
+            elif (m := _JUDGMENT_PATH.match(path)) and int(m.group(1)) <= MAX_ID:
                 item = self.server.judgment(int(m.group(1)))
                 if item is None:
                     self._error(HTTPStatus.NOT_FOUND, "no current judgment with that id")
@@ -320,8 +338,8 @@ class _Handler(BaseHTTPRequestHandler):
                     self._json(HTTPStatus.OK, item)
             else:
                 self._error(HTTPStatus.NOT_FOUND, "not found")
-        except (sqlite3.Error, UserError, AnswerError, ValueError):
-            self._error(HTTPStatus.INTERNAL_SERVER_ERROR, "server error reading the workspace database")
+        except Exception as e:  # never leak details (paths, ad text) into the response
+            self._internal_error(e)
 
     def do_POST(self) -> None:  # noqa: N802 - stdlib name
         path = self.path.split("?", 1)[0]
@@ -336,8 +354,8 @@ class _Handler(BaseHTTPRequestHandler):
         except _BadRequest as e:
             self._error(e.status, str(e))
             return
-        except (sqlite3.Error, UserError):
-            self._error(HTTPStatus.INTERNAL_SERVER_ERROR, "server error writing the review")
+        except Exception as e:  # never leak details (paths, ad text) into the response
+            self._internal_error(e)
             return
         self._json(HTTPStatus.CREATED, {"review_id": review_id})
 

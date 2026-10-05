@@ -11,6 +11,14 @@
   judgment. Results live only in the report: judgments are never written. Each call goes through
   the spend guard (bucket "jev") and its cost is recorded under the eval run, stage "eval".
 
+Interpretations (where the plan left a choice open):
+  1. Which reviews count: those of current judgments (content unchanged, newest pack/model),
+     even when the ad no longer shows that variant, since a review of what Jev saw stays a valid
+     measurement. Reviews of superseded judgments are excluded and counted in the report.
+  2. "Mean absolute probability difference": for choice and score, the mean over the union of
+     option keys of |p_stored - p_repeat|; for noul, |P(yes)_stored - P(yes)_repeat|.
+  Score calibration uses the probability of the rounded level as the confidence.
+
 The report is written to <ws_root>/reports/eval-<run_id>.md. Every table cell is escaped (see
 md_cell), since option keys and question ids end up there.
 """
@@ -34,7 +42,8 @@ from adsaudit.errors import UserError
 from adsaudit.judge.client import JevFatalError, JevResult, JevTransientError, call_jev
 from adsaudit.ops.failures import record_failure
 from adsaudit.ops.manifest import utc_now
-from adsaudit.ops.prices import PRICES
+from adsaudit.ops.estimate import bucket_for
+from adsaudit.ops.prices import PRICES, PROVIDER_PRICES
 from adsaudit.ops.spend_guard import BudgetExceeded, SpendGuard
 from adsaudit.review.answers import (
     AnswerError,
@@ -99,6 +108,8 @@ class EvalReport:
     repeat_cost_usd: float = 0.0
     repeat_stopped: str | None = None
     repeat_skipped: int = 0
+    repeat_model_mismatches: int = 0
+    superseded_reviews: int = 0
     notes: list[str] = field(default_factory=list)
 
     def summary_lines(self) -> list[str]:
@@ -195,6 +206,13 @@ ORDER BY c.question_id, c.judgment_id
 """
 
 
+_SUPERSEDED_SQL = f"""
+SELECT COUNT(DISTINCT r.judgment_id) FROM reviews r
+WHERE r.decision IN ('confirm', 'correct')
+  AND r.judgment_id NOT IN (SELECT judgment_id FROM ({judgments_sql(current_variants_only=False)}))
+"""
+
+
 def _agreement(conn: sqlite3.Connection) -> tuple[list[QuestionAgreement], list[CalibrationBucket], list[str], int]:
     per_q: dict[str, dict[str, Any]] = {}
     buckets: dict[int, list[tuple[float, bool]]] = defaultdict(list)
@@ -270,7 +288,7 @@ def _repeat(
         current[(row["unit_id"], row["element"])][row["question_id"]] = row
     units = sorted({unit for unit, _ in current})
     chosen = rng.sample(units, min(n_units, len(units)))
-    price = PRICES["jev_input_token"].usd
+    provider, bucket, price = _judge_pricing(ws)
     guard = SpendGuard(conn, run_id, ws, "full")
     pairs: dict[str, list[tuple[bool, float]]] = defaultdict(list)
     report.repeat = []
@@ -287,13 +305,13 @@ def _repeat(
             tokens = max(r["input_tokens"] or 0 for r in stored.values()) or DEFAULT_REQUEST_TOKENS
             for state, questions in requests_for(element):
                 try:
-                    cost_id = guard.reserve("jev", tokens * price, stage="eval")
+                    cost_id = guard.reserve(bucket, tokens * price, stage="eval")
                 except BudgetExceeded as e:
                     report.repeat_stopped = str(e)
                     _finish_repeat(report, pairs)
                     return
                 try:
-                    result = call(state, questions)
+                    result = call(state, questions, provider=provider)
                 except JevTransientError as e:
                     guard.release(cost_id)
                     record_failure(conn, run_id, "eval", str(e), "skipped", record=f"{unit}/{element['element']}")
@@ -314,6 +332,9 @@ def _repeat(
                     old_row = stored.get(qid)
                     if old_row is None:
                         continue
+                    if result.model != old_row["model"]:
+                        report.repeat_model_mismatches += 1  # a different model's answer isn't a repeat
+                        continue
                     try:
                         old = json.loads(old_row["answer"])
                         pairs[qid].append((jev_label(old) != jev_label(new), _prob_diff(old, new)))
@@ -321,6 +342,15 @@ def _repeat(
                         report.notes.append(f"repeat answer for {qid} on {unit} could not be compared")
         report.repeat_units += int(unit_ok)
     _finish_repeat(report, pairs)
+
+
+def _judge_pricing(ws: Workspace) -> tuple[str, str, float]:
+    """(provider for call_jev, budget bucket, USD per input token) from ws.providers["judge"]."""
+    provider = ws.providers.get("judge")
+    if not provider:
+        raise UserError("--repeat needs providers.judge in workspace.yaml (e.g. typesafe)")
+    bucket = bucket_for("judge", ws)  # EstimateConfigError (a UserError) for an unpriced provider
+    return provider, bucket, PRICES[PROVIDER_PRICES[("judge", provider)]].usd
 
 
 def _finish_repeat(report: EvalReport, pairs: dict[str, list[tuple[bool, float]]]) -> None:
@@ -358,6 +388,16 @@ def _markdown(report: EvalReport, ws: Workspace) -> str:
             out.append(_row(a.question_id, a.qtype, a.n, _pct(a.pct), ci))
         out.append("")
         out.append("Choice: exact match. Noul: P(yes) ≥ 0.5. Score: level rounded half up.")
+        out.append(
+            "Counted: the latest confirm/correct review of each current judgment (content unchanged, newest "
+            "pack and model), including variants the ad no longer shows."
+        )
+    if report.superseded_reviews:
+        out += [
+            "",
+            f"{report.superseded_reviews} reviewed judgments were excluded because a newer judgment superseded "
+            "them (the ad content, pack version or model changed since they were reviewed).",
+        ]
     if report.invalid_reviews:
         out += ["", f"{report.invalid_reviews} reviews were skipped because their answer could not be read."]
 
@@ -391,10 +431,21 @@ def _markdown(report: EvalReport, ws: Workspace) -> str:
         ]
         if report.repeat_skipped:
             out.append(f"{report.repeat_skipped} requests failed after retries and were skipped.")
+        if report.repeat_model_mismatches:
+            out.append(
+                f"{report.repeat_model_mismatches} answers were not compared (model mismatch: the repeat came "
+                "from a different model than the stored judgment)."
+            )
         if report.repeat_stopped:
             out.append(f"Stopped early: {md_cell(report.repeat_stopped)}")
         if report.repeat:
-            out += ["", _row("Question", "n", "Disagreement", "Mean abs. probability diff"), "|---|---:|---:|---:|"]
+            out += [
+                "",
+                "Mean abs. probability diff: mean over option keys of |p stored − p repeat| (noul: P(yes)).",
+                "",
+                _row("Question", "n", "Disagreement", "Mean abs. probability diff"),
+                "|---|---:|---:|---:|",
+            ]
             for r in report.repeat:
                 out.append(_row(r.question_id, r.n, _pct(r.rate * 100), f"{r.mean_abs_diff:.3f}"))
     for note in report.notes:
@@ -439,6 +490,8 @@ def run_eval(
         )
     if repeat and requests_for is None:
         raise UserError("--repeat needs the question packs to rebuild Jev requests; none were given")
+    if repeat:
+        _judge_pricing(ws)  # fail on a missing or unpriced judge provider before any work
     root = Path(ws_root) if ws_root is not None else _default_root(conn)
 
     agreement, calibration, packs, invalid = _agreement(conn)
@@ -450,6 +503,7 @@ def run_eval(
         pack_versions=packs,
         invalid_reviews=invalid,
         repeat_requested=repeat,
+        superseded_reviews=conn.execute(_SUPERSEDED_SQL).fetchone()[0],
     )
     if repeat:
         _repeat(

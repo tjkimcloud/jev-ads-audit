@@ -107,7 +107,17 @@ def jev_label(answer: dict) -> str | bool | int:
 
 
 def confidence(answer: dict, stored: float | None) -> float | None:
-    """The judgment's confidence: the stored column, else Jev's, else max(p, 1-p) for noul."""
+    """The confidence that Jev's *label* is right, for calibration.
+
+    Score: the probability of the rounded level (Jev's own `confidence` is the top level's
+    probability, which can belong to a different level than the rounded expected score, e.g.
+    {0: .45, 1: .1, 2: .45} -> level 1 at 0.1). Otherwise, and when that probability is missing:
+    the stored column, else Jev's, else max(p, 1-p) for noul.
+    """
+    if question_type(answer) == "score":
+        p = (answer.get("probabilities") or {}).get(str(jev_label(answer)))
+        if isinstance(p, (int, float)) and not isinstance(p, bool) and math.isfinite(p):
+            return float(p)
     if stored is not None:
         return float(stored)
     value = answer.get("confidence")
