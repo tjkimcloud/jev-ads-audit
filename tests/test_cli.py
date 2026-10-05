@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from adsaudit import cli
-from adsaudit.db.connection import MigrationError
+from adsaudit.db.connection import MigrationError, _migration_files
 
 ACME = Path(__file__).resolve().parent.parent / "examples" / "acme"
 
@@ -45,7 +45,7 @@ def test_status_on_acme_copy(capsys, ws):
     assert "acme-demo" in out
     assert "Globex Leads" in out
     assert "1/2 verified" in out
-    assert "0002_ads" in out
+    assert _migration_files()[-1][0] in out
     assert "No runs yet." in out
     assert (ws / "audit.db").is_file()
 
