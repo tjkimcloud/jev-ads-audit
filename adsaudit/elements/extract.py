@@ -18,12 +18,18 @@ Format routing (`_route`):
 | vertical     | format `video`/`image` with sub_platform `reels`/`stories`, or a video with no sub_platform whose aspect ratio is below VERTICAL_MAX_RATIO |
 | feed_video   | any other `video`                                              |
 | feed         | everything else (`image`, `event`)                             |
+
+Feed video vs Reels/Stories: a feed video's hook keeps the primary text up to the cutoff and the
+transcript opening as separate fields (`text`, `transcript_opening`, plus `on_screen_text`); a
+Reels/Stories hook leaves the primary text out (on-screen text and transcript opening only).
+Logo assets are never used as "the first asset".
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass, field
 from typing import Any
+from urllib.parse import urlsplit
 
 from adsaudit.elements.facts import compute_facts
 from adsaudit.elements.language import is_english
@@ -140,7 +146,9 @@ def _part(method: str, missing: str, **kw: Any) -> _Part:
 
 
 def _sorted_assets(u: UnitIn, *kinds: str) -> list[AssetIn]:
-    return sorted((a for a in u.assets if not kinds or a.kind in kinds), key=lambda a: a.position)
+    """Assets of the given kinds (any kind but `logo` when none given), by position."""
+    wanted = (lambda a: a.kind in kinds) if kinds else (lambda a: a.kind != "logo")
+    return sorted((a for a in u.assets if wanted(a)), key=lambda a: a.position)
 
 
 def _first(u: UnitIn, *kinds: str) -> AssetIn | None:
@@ -192,9 +200,23 @@ def _search_parts(headline: str | None) -> list[str]:
 
 
 def _display_path(display_url: str | None) -> str | None:
-    if not display_url or "/" not in display_url:
+    """The path of a search ad's display URL, without scheme, host, query or fragment."""
+    if not display_url:
         return None
-    return display_url.split("/", 1)[1].strip("/") or None
+    parts = urlsplit(display_url if "://" in display_url else f"//{display_url}")
+    return parts.path.strip("/") or None
+
+
+def _display_cta_line(ocr: str | None, cta: str | None) -> str | None:
+    """The render line holding the CTA text when it appears, else the render's last line."""
+    lines = [line.strip() for line in (ocr or "").splitlines() if line.strip()]
+    if not lines:
+        return None
+    if cta:
+        for line in lines:
+            if cta.casefold() in line.casefold():
+                return line
+    return lines[-1]
 
 
 def _ocr(a: AssetIn | None) -> str | None:
@@ -282,7 +304,8 @@ def _offer(u: UnitIn, route: str) -> _Part:
     if route in ("headline_led", "card", "message"):
         return _part(f"{route}_cta", "no_cta", cta=u.cta_text, lead_form=lead_form)
     if route == "display":
-        return _part("display_render_text", "no_render_text", cta=u.cta_text, render_text=_ocr(_first(u)))
+        return _part("display_cta_line", "no_render_text", cta=u.cta_text,
+                     render_cta_line=_display_cta_line(_ocr(_first(u)), u.cta_text))
     if route == "carousel":
         cards = [c.card_headline for c in _sorted_assets(u, "carousel_card") if c.card_headline]
         return _part("headline_cta_and_card_headlines", "no_cta_or_headline", headline=u.headline,
@@ -308,8 +331,7 @@ def _skipped(name: str, reason: str) -> Element:
 
 
 def _facts(part: _Part, competitors: list[str], *, hook: bool = False) -> dict[str, Any]:
-    text = "\n".join(v for v in part.fields.values() if isinstance(v, str))
-    facts = compute_facts(text, competitors)
+    facts = compute_facts([v for v in part.fields.values() if isinstance(v, str)], competitors)
     if hook:
         facts["truncated"] = part.truncated
     return facts

@@ -6,8 +6,9 @@
 - `find_competitors`: dictionary match against workspace brand names, case-insensitive (NFKC,
   casefold) and word-bounded ("Globexian" does not match "Globex"). The longest name wins
   where names overlap.
+- `contains_number`: a digit run not glued to letters and not an acronym's designator.
 - `reading_ease`: Flesch reading ease (206.835 - 1.015 words/sentence - 84.6 syllables/word)
-  with a vowel-group syllable count. Rough, English-only, no dependency.
+  with a vowel-group syllable count. Rough, English-only, no dependency; None under 8 words.
 """
 
 from __future__ import annotations
@@ -20,20 +21,27 @@ from adsaudit.elements.text import split_sentences
 
 _NUM = r"(?:\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)"
 _CUR = r"[$€£¥]"
+_CODE = r"(?:USD|EUR|GBP|CAD|AUD|INR|JPY|CHF)"
 _SCALE = r"(?:[kKmMbB](?![A-Za-z]))"
-_START = r"(?<![\w.,$€£¥])"
+_MULT = r"\s?[xX×](?![A-Za-z0-9])"
+_SIGN = r"[+\-−]"
+# Not glued to a word, a decimal, a currency sign or a hyphen (so phone-number pieces never start a stat).
+_START = r"(?<![\w.,$€£¥\-−+])"
+_PHONE = r"(?!(?:1[-.\s])?(?:\d{3}[-.\s])?\d{3}[-.]\d{4}(?!\d))"
 
 _STATS = re.compile(
     "|".join(
         [
-            rf"(?P<range>{_START}(?:{_CUR}\s?)?{_NUM}{_SCALE}?\s?(?:[-–—]|\s+to\s+)\s?(?:{_CUR}\s?)?{_NUM}{_SCALE}?(?:\s?%)?(?![-–—]?\d))",
-            rf"(?P<money>{_CUR}\s?{_NUM}{_SCALE}?)",
-            rf"(?P<percent>{_START}{_NUM}\s?%)",
+            rf"(?P<range>{_START}{_PHONE}(?:{_CUR}\s?)?{_NUM}(?:{_SCALE}|{_MULT})?\s?(?:[-–—]|\s+to\s+)\s?"
+            rf"(?:{_CUR}\s?)?{_NUM}(?:{_SCALE}|{_MULT})?(?:\s?%)?(?![-–—]?\d))",
+            rf"(?P<money>{_CUR}\s?{_NUM}{_SCALE}?|{_START}{_CODE}\s?{_NUM}{_SCALE}?|{_START}{_NUM}{_SCALE}?\s?{_CODE}(?![A-Za-z]))",
+            rf"(?P<percent>{_START}{_SIGN}?{_NUM}\s?%\+?)",
             rf"(?P<plus>{_START}{_NUM}{_SCALE}?\+)",
-            rf"(?P<multiple>{_START}{_NUM}\s?[x×](?![A-Za-z0-9]))",
+            rf"(?P<multiple>{_START}{_NUM}{_MULT})",
         ]
     )
 )
+_CURRENCY_CODES = frozenset(_CODE[3:-1].split("|"))
 _WORD = re.compile(r"[^\W\d_]+(?:'[^\W\d_]+)?")
 _VOWEL_GROUP = re.compile(r"[aeiouy]+")
 
@@ -50,14 +58,21 @@ def _nfkc_with_map(text: str) -> tuple[str, list[int]]:
 
 
 def extract_stats(text: str | None) -> list[dict[str, str]]:
-    """Stats in order of appearance: [{"kind": range|money|percent|plus|multiple, "text": as written}]."""
+    """Distinct stats in order of first appearance: [{"kind": range|money|percent|plus|multiple, "text": as written}].
+
+    Phone-number shapes (555-1234, 1-800-555-0199) are not stats.
+    """
     if not text:
         return []
     norm, index = _nfkc_with_map(text)
-    stats = []
+    stats: list[dict[str, str]] = []
+    seen: set[str] = set()
     for m in _STATS.finditer(norm):
         start, end = index[m.start()], index[m.end() - 1] + 1
-        stats.append({"kind": m.lastgroup or "", "text": text[start:end]})
+        written = text[start:end]
+        if written not in seen:  # one entry per distinct stat text
+            seen.add(written)
+            stats.append({"kind": m.lastgroup or "", "text": written})
     return stats
 
 
@@ -98,12 +113,15 @@ def count_syllables(word: str) -> int:
     return max(1, n)
 
 
+MIN_WORDS_FOR_READING_LEVEL = 8
+
+
 def reading_ease(text: str | None) -> float | None:
-    """Flesch reading ease, rounded to one decimal; None when there are no words."""
+    """Flesch reading ease, rounded to one decimal; None under MIN_WORDS_FOR_READING_LEVEL words."""
     if not text:
         return None
     words = _WORD.findall(unicodedata.normalize("NFKC", text))
-    if not words:
+    if len(words) < MIN_WORDS_FOR_READING_LEVEL:
         return None
     sentences = max(1, len(split_sentences(text)))
     syllables = sum(count_syllables(w) for w in words)
@@ -111,13 +129,40 @@ def reading_ease(text: str | None) -> float | None:
     return round(score, 1)
 
 
-def compute_facts(text: str, competitor_names: list[str]) -> dict[str, Any]:
+_DIGITS = re.compile(r"\d+")
+_ACRONYM_BEFORE = re.compile(r"([A-Z]{2,})[\s-]+$")
+
+
+def contains_number(text: str) -> bool:
+    """A number a reader would see as one: not glued to letters (B2B, Q3, H1, COVID-19) and not a
+    designator after an acronym (ISO 27001, SOC 2). 3x, 20M+, $5k and USD 500 count."""
+    norm = unicodedata.normalize("NFKC", text)
+    for m in _DIGITS.finditer(norm):
+        start = m.start()
+        before = norm[start - 1] if start else ""
+        if before.isalpha() or (before in "-‐" and start >= 2 and norm[start - 2].isalpha()):
+            continue
+        acronym = _ACRONYM_BEFORE.search(norm[:start])
+        if acronym and acronym.group(1) not in _CURRENCY_CODES:
+            continue
+        return True
+    return False
+
+
+def compute_facts(texts: str | list[str], competitor_names: list[str]) -> dict[str, Any]:
+    """Facts over an element's text fields (one string, or one per field in display order).
+
+    `is_question` is True when any field's opening sentence is a question; the other facts
+    are computed over the fields joined by newlines.
+    """
+    fields = [texts] if isinstance(texts, str) else [t for t in texts if t]
+    text = "\n".join(fields)
     return {
         "word_count": len(text.split()),
         "char_count": len(text),
-        "contains_number": bool(re.search(r"\d", unicodedata.normalize("NFKC", text))),
+        "contains_number": contains_number(text),
         "stats": extract_stats(text),
         "named_competitors": find_competitors(text, competitor_names),
-        "is_question": is_question(text),
+        "is_question": any(is_question(f) for f in fields),
         "reading_level": reading_ease(text),
     }

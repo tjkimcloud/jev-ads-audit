@@ -30,7 +30,7 @@ material (no nulls, empty strings or empty lists). All text is untrusted ad copy
 | hook | `image_text` | str | First line of the first image's OCR text (feed); of card 1 (carousel); of the image (ChatGPT) |
 | hook | `card_headline` | str | Carousel card 1 headline |
 | hook | `on_screen_text` | str | Video/vertical on-screen text (OCR): full for Reels/Stories and YouTube, first line for feed video |
-| hook | `transcript_opening` | str | Opening window of the transcript: first sentence, at most 4 words/second of the window (3 s feed video and Reels/Stories, 5 s YouTube) |
+| hook | `transcript_opening` | str | Opening window of the transcript: whole sentences within 4 words/second of the window (3 s feed video and Reels/Stories, 5 s YouTube); the first sentence always, cut to the budget if longer |
 | hook | `headline` | str | Google search headline 1; LinkedIn text/spotlight headline; ChatGPT card title |
 | hook | `cover_text` | str | Document ad cover page OCR text |
 | hook | `opening_line` | str | Message ad: first line of the message |
@@ -41,22 +41,24 @@ material (no nulls, empty strings or empty lists). All text is untrusted ad copy
 | offer | `cta` | str | CTA button or link text |
 | offer | `card_headlines` | list[str] | Carousel: every card's headline, in card order |
 | offer | `headlines` | list[str] | Google search headlines 2 and 3 |
-| offer | `display_path` | str | Google search display URL path ("pricing") |
-| offer | `render_text` | str | Display ad: the render's full OCR text (the CTA is somewhere in it) |
+| offer | `display_path` | str | Google search display URL path only, no scheme, host or query ("pricing") |
+| offer | `render_cta_line` | str | Display ad: the render line containing the CTA text, else the render's last line |
 | offer | `lead_form` | true | The ad opens a lead-gen form |
 | whole | `hook`, `body`, `offer` | object | The hook/body/offer payloads above; each present only when that element isn't skipped. (`visual` joins in B1-B.) |
 | subject | `ad` (req) | object | The body payload (the hook's when the body is missing) |
-| subject | `subject` (req) | object | `name` (req), `positioning` (req), `proof_points` (list[str], when a file is configured) |
+| subject | `subject` (req) | object | `name` (req), `positioning` (req), `proof_points` (list[str], when a file is configured; at most 20 points and 2,000 characters) |
 | visual, page, match | - | - | Always skipped in B1-A (no vision or landing pages yet) |
 
 Facts column
 ------------
 `facts` (hook and body rows only; NULL for other elements and for skipped rows), computed in
 code over the element's text fields, never asked of Jev: `word_count` int, `char_count` int,
-`contains_number` bool, `stats` list of {`kind`: range|money|percent|plus|multiple, `text`: as
-written}, `named_competitors` list[str] (workspace brand names other than the advertiser's own,
-as configured), `is_question` bool (opening sentence ends with "?"), `reading_level` float|null
-(Flesch reading ease); hook only: `truncated` bool (the primary text was cut at "see more").
+`contains_number` bool (a number not glued to letters: B2B, Q3, COVID-19 and ISO 27001 don't
+count), `stats` list of distinct {`kind`: range|money|percent|plus|multiple, `text`: as
+written} (phone numbers excluded), `named_competitors` list[str] (workspace brand names other
+than the advertiser's own, as configured), `is_question` bool (any field's opening sentence
+ends with "?"), `reading_level` float|null (Flesch reading ease; null under 8 words); hook
+only: `truncated` bool (the primary text was cut at "see more").
 
 Candidates
 ----------
@@ -73,7 +75,7 @@ message_first_line, headline, card_title_and_image_text, display_first_text_line
 body: primary_text, transcript_and_primary_text, transcript, search_description, description,
 message_body, display_remaining_text.
 offer: headline_and_cta, headline_cta_and_card_headlines, search_headlines_2_3_and_path,
-headline_led_cta, card_cta, message_cta, display_render_text.
+headline_led_cta, card_cta, message_cta, display_cta_line.
 whole: hook_body_offer. subject: ad_body_and_subject.
 
 `skipped_reason` values

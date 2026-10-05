@@ -96,7 +96,10 @@ def test_reels_hook_excludes_primary_text():
     els = by_name(u)
     hook = els["hook"]
     assert hook.extraction_method == "vertical_on_screen_and_opening"
-    assert hook.payload == {"on_screen_text": "Our connect rate doubled", "transcript_opening": "Okay, real talk."}
+    assert hook.payload == {
+        "on_screen_text": "Our connect rate doubled",
+        "transcript_opening": "Okay, real talk. Our dial-to-connect rate doubled.",
+    }
     assert "POV" not in str(hook.payload)
     assert hook.candidates is None
     # Body = transcript + primary text.
@@ -116,14 +119,14 @@ def test_feed_video_hook_has_text_and_opening():
     hook = by_name(u)["hook"]
     assert hook.extraction_method == "feed_video_text_and_opening"
     assert hook.payload["text"] == "98% accuracy on direct dials."
-    assert hook.payload["transcript_opening"] == "What if every number connected?"
+    assert hook.payload["transcript_opening"] == "What if every number connected? It can."
 
 
 def test_youtube_hook_is_opening_window_and_body_is_transcript():
     u = unit(platform="google", sub_platform="youtube", format="youtube", headline="Acme in 60s", cta_text="Watch",
              assets=(asset("video", transcript="Don't skip this. Most time goes to dead numbers."),))
     els = by_name(u)
-    assert els["hook"].payload["transcript_opening"] == "Don't skip this."
+    assert els["hook"].payload["transcript_opening"] == "Don't skip this. Most time goes to dead numbers."
     assert els["hook"].extraction_method == "youtube_opening_5s"
     assert els["body"].payload["transcript"] == "Don't skip this. Most time goes to dead numbers."
     assert els["offer"].payload == {"headline": "Acme in 60s", "cta": "Watch"}
@@ -195,7 +198,46 @@ def test_display_largest_text_then_rest():
     els = by_name(u)
     assert els["hook"].payload["largest_text"] == "2026 Report"
     assert els["body"].payload["text"] == "Free download"
-    assert els["offer"].payload == {"render_text": "2026 Report\nFree download"}
+    assert els["offer"].payload == {"render_cta_line": "Free download"}  # the render's last line
+    assert els["offer"].extraction_method == "display_cta_line"
+
+
+def test_display_offer_prefers_the_line_with_the_cta():
+    u = unit(platform="google", format="display", cta_text="Get the report",
+             assets=(asset(ocr_text="2026 Report\nGET THE REPORT now\nTerms apply"),))
+    assert by_name(u)["offer"].payload == {"cta": "Get the report", "render_cta_line": "GET THE REPORT now"}
+
+
+def test_logos_are_never_the_first_asset():
+    logo = asset("logo", 0, ocr_text="ACME", aspect_ratio=1.0)
+    display = unit(platform="google", format="display", assets=(logo, asset("image", 1, ocr_text="Big claim\nTry it")))
+    els = by_name(display)
+    assert els["hook"].payload["largest_text"] == "Big claim"
+    assert els["offer"].payload == {"render_cta_line": "Try it"}
+    vertical = unit(platform="meta", sub_platform="stories", format="image",
+                    assets=(logo, asset("image", 1, ocr_text="On screen")))
+    assert by_name(vertical)["hook"].payload == {"on_screen_text": "On screen"}
+    assert by_name(unit(body="Hi there.", assets=(logo,)))["visual"].skipped_reason == "no_visual_asset"
+
+
+@pytest.mark.parametrize(
+    "display_url, expected",
+    [
+        ("acme-data.example/pricing", "pricing"),
+        ("https://www.acme-data.example/pricing/plans?utm_source=x#top", "pricing/plans"),
+        ("acme-data.example", None),
+        ("acme-data.example/?q=1", None),
+    ],
+)
+def test_search_display_path_is_path_only(display_url, expected):
+    u = unit(platform="google", format="search", headline="H1 | H2", display_url=display_url)
+    offer = by_name(u)["offer"].payload
+    assert offer.get("display_path") == expected
+
+
+def test_feed_hook_is_question_if_any_field_is():
+    u = unit(body="Stop guessing which accounts fit.", assets=(asset(ocr_text="Who is in market?"),))
+    assert by_name(u)["hook"].facts["is_question"] is True
 
 
 def test_missing_material_names_what_is_missing():

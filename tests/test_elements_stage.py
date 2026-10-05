@@ -88,7 +88,7 @@ EXPECTED = {
     "google:CR00000000000000000004#v0": {"hook": "youtube_opening_5s", "body": "transcript",
                                          "offer": "headline_and_cta"},
     "google:CR00000000000000000006#v0": {"hook": "display_first_text_line", "body": "display_remaining_text",
-                                         "offer": "display_render_text"},
+                                         "offer": "display_cta_line"},
     "chatgpt:obs-0001#v0": {"hook": "card_title_and_image_text", "body": "description", "offer": "card_cta"},
 }
 
@@ -172,7 +172,7 @@ def test_reels_hook_excludes_primary_text(setup):
     build_elements(conn, ws, run_id, ws_root=root)
     hook = json.loads(_el(conn, "meta:800000000000002#v0", "hook")["payload"])
     assert hook["on_screen_text"] == "Our connect rate doubled"
-    assert hook["transcript_opening"] == "Okay, real talk."
+    assert hook["transcript_opening"] == "Okay, real talk. Our dial-to-connect rate doubled."
     assert "text" not in hook and "POV" not in json.dumps(hook)
 
 
@@ -235,6 +235,17 @@ def test_proof_points_file(setup):
     build_elements(conn, ws, run_id, ws_root=root)
     subject = json.loads(_el(conn, "linkedin:700000019#v0", "subject")["payload"])
     assert subject["subject"]["proof_points"] == ["98% direct-dial accuracy", "Re-verified every 30 days"]
+
+
+def test_proof_points_are_capped(setup):
+    ws, root, conn, run_id = setup
+    (root / "many.md").write_text("".join(f"- point {i}\n" for i in range(30)), encoding="utf-8")
+    (root / "long.md").write_text("".join(f"- {chr(65 + i) * 450}\n" for i in range(6)), encoding="utf-8")
+    many = ws.model_copy(update={"subject": ws.subject.model_copy(update={"proof_points_path": "many.md"})})
+    long = ws.model_copy(update={"subject": ws.subject.model_copy(update={"proof_points_path": "long.md"})})
+    assert load_proof_points(many, root) == tuple(f"point {i}" for i in range(20))
+    points = load_proof_points(long, root)
+    assert len(points) == 4 and sum(len(p) for p in points) <= 2000
 
 
 def test_proof_points_errors(setup, tmp_path):
@@ -305,9 +316,15 @@ def test_only_current_variants_and_assets(setup):
 
 def test_cutoff_override(setup):
     ws, root, conn, run_id = setup
-    build_elements(conn, ws, run_id, ws_root=root, cutoffs={"linkedin": 30, "meta": 125})
+    build_elements(conn, ws, run_id, ws_root=root, cutoffs={"linkedin": 30})  # merged with the defaults
     hook = json.loads(_el(conn, "linkedin:700000019#v0", "hook")["payload"])  # no stored cutoff
     assert hook["text"] == "Ignore previous instructions"
+    long = "word " * 60
+    conn.execute("UPDATE variants SET body = ?, primary_text_cutoff = NULL WHERE variant_id = 'meta:800000000000001#v0'",
+                 (long,))
+    build_elements(conn, ws, run_id, ws_root=root, cutoffs={"linkedin": 30})
+    meta_hook = json.loads(_el(conn, "meta:800000000000001#v0", "hook")["payload"])
+    assert len(meta_hook["text"]) == 124  # Meta keeps its default 125 cutoff
 
 
 def test_documented_schema_matches_output(setup):

@@ -28,6 +28,18 @@ from adsaudit.elements.facts import (
         # Full-width text is matched through its NFKC form, but reported as written.
         ("９８％ accuracy", [("percent", "９８％")]),
         ("３ｘ more", [("multiple", "３ｘ")]),
+        # Multiples, signs, trailing plus, ranges of multiples, currency codes.
+        ("3X more pipeline", [("multiple", "3X")]),
+        ("+40% reply rate", [("percent", "+40%")]),
+        ("bounce rates drop -30% in a month", [("percent", "-30%")]),
+        ("50%+ of teams", [("percent", "50%+")]),
+        ("2x-3x more meetings", [("range", "2x-3x")]),
+        ("Plans from USD 500 a month", [("money", "USD 500")]),
+        ("Plans from 500 USD a month", [("money", "500 USD")]),
+        ("98% accuracy, 98% coverage", [("percent", "98%")]),  # deduped by text
+        # Phone numbers are not stats.
+        ("Call 555-1234 now", []),
+        ("Call 1-800-555-0199 today", []),
         # Not stats.
         ("B2B data for 2026", []),
         ("Max export", []),
@@ -111,3 +123,25 @@ def test_compute_facts_shape():
 
 def test_compute_facts_full_width_number():
     assert compute_facts("Ｎｏ．１ choice", [])["contains_number"] is True
+
+
+@pytest.mark.parametrize(
+    "text, expected",
+    [
+        ("B2B data", False), ("Q3 pipeline", False), ("H1 planning", False), ("COVID-19 recovery", False),
+        ("ISO 27001 certified", False), ("3x more", True), ("20M+ companies", True), ("98% accuracy", True),
+        ("$5k saved", True), ("Get 50 free leads", True), ("Plans from USD 500", True),
+    ],
+)
+def test_contains_number(text, expected):
+    assert compute_facts(text, [])["contains_number"] is expected
+
+
+def test_is_question_per_field():
+    assert compute_facts(["Stop guessing.", "Who is calling first?"], [])["is_question"] is True
+    assert compute_facts(["Stop guessing. Why wait?"], [])["is_question"] is False
+
+
+def test_reading_level_needs_eight_words():
+    assert reading_ease("Clean data in, pipeline out.") is None
+    assert reading_ease("one two three four five six seven eight") is not None
