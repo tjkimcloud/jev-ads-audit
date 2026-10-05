@@ -7,7 +7,9 @@
 #                    and that element's questions, nothing else.
 #   question types   choice | noul | score, plus noul_per_option (one noul per option of a set,
 #                    ids "<question>.<option>").
-#   only_if          ask the question only when the element payload has this field set.
+#   only_if          ask the question only when a condition holds: `payload.<field>` (the field
+#                    is present and truthy in the payload) or `facts.<key>` (the key is truthy in
+#                    the element's code facts, which are never sent to Jev).
 #   review_threshold confidence (choice, score) or distance from 0.5 (noul) below which the
 #                    answer goes to human review. null = review sample only. Set from calibration.
 #
@@ -99,7 +101,8 @@ option_sets:
 
 utility:
   # Two-step hooks: when code finds several candidate opening lines, Jev first picks one.
-  # The state is {"candidates": {"c0": ..., "c1": ...}}; criteria are built per key.
+  # The state is {"candidates": {"c0": ..., "c3": ...}}; criteria are built per key. The chosen
+  # line becomes the hook payload's `text` for the hook questions.
   hook_candidate:
     type: choice
     instructions: >-
@@ -434,20 +437,20 @@ elements:
           a small corner mark.
       person_on_camera:
         type: noul
-        only_if: is_video
+        only_if: facts.is_video
         instructions: >-
           The input is a description of an ad video. Does a person appear on camera for a
           meaningful part of the video? Yes for a talking head; no for a screen recording with
           a voiceover.
       captions_present:
         type: noul
-        only_if: is_video
+        only_if: facts.is_video
         instructions: >-
           The input is a description of an ad video. Are there on-screen captions or subtitles
           for the speech? Yes for burned-in subtitles; no for a video with speech and no text.
       video_style:
         type: choice
-        only_if: is_video
+        only_if: facts.is_video
         instructions: >-
           The input is a description of an ad video. Choose the video's main production style.
         criteria:
@@ -534,7 +537,7 @@ elements:
           clearly speaks to.
       visual_carries_hook:
         type: noul
-        only_if: visual
+        only_if: payload.visual
         instructions: >-
           The input is a whole ad, including a description of its visual. Does the visual
           itself carry the hook, so the ad would still grab attention with the text removed?
@@ -612,7 +615,7 @@ elements:
           and a page asking to "Contact sales".
       claimed_stat_on_page:
         type: noul
-        only_if: ad_stats
+        only_if: payload.ad_stats
         instructions: >-
           The input pairs the statistics claimed in an ad with lines from its landing page.
           Does the page state the same statistic, possibly in other words? Yes for an ad
@@ -620,7 +623,7 @@ elements:
           gives a different number or none.
       visual_continuity:
         type: noul
-        only_if: ad_visual
+        only_if: payload.ad_visual
         instructions: >-
           The input pairs a description of an ad's visual with a description of the page's
           first screen. Does the page look like a continuation of the ad, with the same

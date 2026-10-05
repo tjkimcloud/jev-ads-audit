@@ -205,8 +205,10 @@ def _plan(
     ):
         done.setdefault((r["unit_id"], r["element"]), set()).add(r["question_id"])
 
+    columns = {r["name"] for r in conn.execute("PRAGMA table_info(elements)")}
+    facts = ", facts" if "facts" in columns else ""  # migration 0003 adds it
     rows = conn.execute(
-        "SELECT unit_id, element, payload, candidates, skipped_reason, payload_sha256 "
+        f"SELECT unit_id, element, payload, candidates, skipped_reason, payload_sha256{facts} "
         "FROM elements ORDER BY unit_id, element"
     ).fetchall()
     by_unit: dict[str, list[sqlite3.Row]] = {}

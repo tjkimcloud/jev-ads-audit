@@ -56,11 +56,14 @@ def _payloads(i: int) -> dict:
     hook = f"Half your emails bounce. Acme Data fixes that in {i + 2} days."
     body = f"Stop paying per record. Acme Data verifies every contact every 90 days. Variant {i}."
     return {
-        "hook": {"hook_text": hook, "facts": {"word_count": 10, "contains_number": True, "stats": [], "competitors": [], "is_question": False}},
-        "body": {"body": body, "facts": {"word_count": 14, "reading_level": 62.0, "stats": ["90 days"], "competitors": []}},
-        "offer": {"cta_text": "Book a demo", "headline": f"See verified data live, demo {i}", "description": None},
-        "whole": {"hook": hook, "body": body, "offer": {"cta_text": "Book a demo"}},
-        "subject": {"ad": body, "subject_positioning": "Verified contact data without per-record credit limits."},
+        "hook": {"text": hook},
+        "body": {"text": body},
+        "offer": {"cta": "Book a demo", "headline": f"See verified data live, demo {i}"},
+        "whole": {"hook": {"text": hook}, "body": {"text": body}, "offer": {"cta": "Book a demo"}},
+        "subject": {
+            "ad": {"text": body},
+            "subject": {"name": "Acme Data", "positioning": "Verified contact data without per-record credit limits."},
+        },
     }
 
 
@@ -268,8 +271,7 @@ def test_two_step_hook_flow(env, resolved):
     assert len(hook_bodies) == 2
     first, second = hook_bodies
     assert list(first["questions"]) == ["hook_candidate"] and first["state"] == {"candidates": candidates}
-    assert second["state"]["hook_text"] == "Half your emails bounce."  # c1, the fake's pick
-    assert second["state"]["facts"] == _payloads(0)["hook"]["facts"]
+    assert second["state"] == {"text": "Half your emails bounce."}  # c1, the fake's pick
     sha = _sha(_payloads(0)["hook"])
     rows = conn.execute("SELECT question_id, answer, state_sha256 FROM judgments WHERE unit_id = ? AND element = 'hook'", (unit,)).fetchall()
     assert {r["state_sha256"] for r in rows} == {sha}
@@ -311,7 +313,7 @@ def test_changed_payload_gets_new_judgments_and_keeps_history(env, resolved):
     with patch(POST, side_effect=FakeJev()):
         _judge(env, resolved)
     before = _count(conn, "SELECT COUNT(*) FROM judgments")
-    new_offer = {"cta_text": "Start free trial", "headline": "Try it free", "description": None}
+    new_offer = {"cta": "Start free trial", "headline": "Try it free"}
     _put_element(conn, unit, "offer", new_offer)
     fake = FakeJev()
     with patch(POST, side_effect=fake):
@@ -391,7 +393,7 @@ def test_transient_error_skips_the_item_and_the_rest_continue(env, resolved):
     failures = conn.execute("SELECT * FROM failures WHERE run_id = ?", (run_id,)).fetchall()
     assert len(failures) == 1 and failures[0]["outcome"] == "skipped"
     assert failures[0]["record"] == "linkedin:9000001#v0/offer" and failures[0]["attempts"] == 4
-    assert broken["cta_text"] not in failures[0]["error"]
+    assert broken["headline"] not in failures[0]["error"]
     assert _count(conn, "SELECT COUNT(DISTINCT unit_id || element) FROM judgments") == 9
     assert conn.execute("SELECT status FROM runs WHERE run_id = ?", (run_id,)).fetchone()[0] == "running"
     assert _count(conn, "SELECT COUNT(*) FROM costs WHERE unit = 'reserved'") == 0
@@ -425,11 +427,28 @@ def test_elements_without_a_payload_hash_are_skipped(env, resolved):
     assert _count(conn, "SELECT COUNT(*) FROM failures") == 0
 
 
+def test_facts_select_questions_when_the_column_exists(env, resolved):
+    ws, root, conn, run_id = env
+    conn.execute("ALTER TABLE elements ADD COLUMN facts TEXT")  # what migration 0003 adds
+    unit = _add_unit(conn, 0)
+    visual = {"description": "A founder talking to camera."}
+    conn.execute(
+        "UPDATE elements SET payload = ?, payload_sha256 = ?, skipped_reason = NULL, facts = ? "
+        "WHERE unit_id = ? AND element = 'visual'",
+        (json.dumps(visual), _sha(visual), json.dumps({"is_video": True}), unit),
+    )
+    fake = FakeJev()
+    with patch(POST, side_effect=fake):
+        _judge(env, resolved)
+    sent = next(b for b in fake.bodies if "visual_type" in b["questions"])
+    assert sent["state"] == visual and "video_style" in sent["questions"]
+
+
 def test_concurrency_has_no_duplicate_judgments(env, resolved):
     ws, root, conn, run_id = env
     for i in range(16):
         _add_unit(conn, i, candidates={"c0": f"First line {i}.", "c1": f"Second line {i}."} if i % 2 else None)
-    fake = FakeJev(latency=0.02)
+    fake = FakeJev(latency=0.1)  # longer than the 1/35 s rate spacing, so calls overlap
     with patch(POST, side_effect=fake):
         report = _judge(env, resolved, concurrency=8)
     expected = _expected_questions(conn, resolved)
@@ -604,7 +623,7 @@ def test_rate_is_below_jev_limit():
 
 
 def test_estimate_tokens_is_conservative():
-    state = {"hook_text": "x" * 300}
+    state = {"text": "x" * 300}
     questions = {"q": {"type": "noul", "instructions": "y" * 600}}
     body = json.dumps({"model": "jev-1.13.0", "state": state, "questions": questions})
     assert estimate_tokens(state, questions) >= math.ceil(len(body) / 4)

@@ -92,8 +92,9 @@ def _base_ids(element_questions):
     return {qid.split(".")[0] for qid in element_questions}
 
 
-def _row(element="hook", payload=None, candidates=None, skipped_reason=None, unit_id="linkedin:1#v0"):
-    payload = {"hook_text": "Half your emails bounce.", "facts": {"word_count": 4}} if payload is None else payload
+def _row(element="hook", payload=None, candidates=None, skipped_reason=None, unit_id="linkedin:1#v0", facts=None):
+    """An elements row in T2's documented shape (facts live beside the payload, never in it)."""
+    payload = {"text": "Half your emails bounce."} if payload is None else payload
     return {
         "unit_id": unit_id,
         "element": element,
@@ -101,10 +102,20 @@ def _row(element="hook", payload=None, candidates=None, skipped_reason=None, uni
         "candidates": json.dumps(candidates) if candidates is not None else None,
         "skipped_reason": skipped_reason,
         "payload_sha256": "a" * 64,
+        "facts": json.dumps(facts) if facts is not None else None,
     }
 
 
 # --- shipped packs --------------------------------------------------------------------------
+
+
+def test_packs_ship_inside_the_package():
+    from importlib import resources
+
+    root = resources.files("adsaudit.question_packs")
+    assert root.joinpath("core.yaml").is_file() and root.joinpath("b2b-data.yaml").is_file()
+    repo_root = Path(__file__).resolve().parent.parent
+    assert not (repo_root / "packs").exists()
 
 
 def test_core_has_every_spec_question():
@@ -271,6 +282,13 @@ def test_invalid_packs_fail_with_a_clear_error(packs_dir, edit, match):
         load_packs(["core"], packs_dir=packs_dir)
 
 
+@pytest.mark.parametrize("condition", ["is_video", "facts.", "payload.Visual", "state.visual", "facts.a.b", ""])
+def test_only_if_syntax_is_validated(packs_dir, condition):
+    _edit(packs_dir, "core", lambda d: d["elements"]["hook"]["questions"]["names_pain"].update(only_if=condition))
+    with pytest.raises(PackError, match="only_if"):
+        load_packs(["core"], packs_dir=packs_dir)
+
+
 def test_pack_errors_are_user_errors():
     assert issubclass(PackError, UserError)
 
@@ -338,15 +356,18 @@ def resolved():
 @pytest.mark.parametrize(
     "element, payload",
     [
-        ("hook", {"hook_text": "Half your emails bounce.", "facts": {"word_count": 4, "is_question": False}}),
-        ("body", {"body": "Stop paying per record. Acme Data gives you verified contacts."}),
-        ("offer", {"cta_text": "Book a demo", "headline": "See it live"}),
-        ("whole", {"hook": "Half your emails bounce.", "body": "Fix it today.", "offer": "Book a demo"}),
-        ("subject", {"ad": "No limits.", "subject_positioning": "Verified data without credit limits."}),
+        ("hook", {"text": "Half your emails bounce.", "image_text": "Bad data?"}),
+        ("body", {"text": "Stop paying per record. Acme Data gives you verified contacts."}),
+        ("offer", {"cta": "Book a demo", "headline": "See it live", "lead_form": True}),
+        ("whole", {"hook": {"text": "Half your emails bounce."}, "body": {"text": "Fix it today."},
+                   "offer": {"cta": "Book a demo"}}),
+        ("subject", {"ad": {"text": "No limits."},
+                     "subject": {"name": "Acme Data", "positioning": "Verified data without credit limits."}}),
     ],
 )
 def test_state_is_exactly_the_element_payload(resolved, element, payload):
-    requests = build_requests(_row(element, payload), resolved)
+    facts = {"word_count": 4, "is_question": False, "stats": []} if element in ("hook", "body") else None
+    requests = build_requests(_row(element, payload, facts=facts), resolved)
     assert len(requests) == 1
     req = requests[0]
     assert req.state == payload
@@ -364,16 +385,34 @@ def test_elements_without_questions_build_no_requests(resolved):
 
 def test_only_if_drops_questions_about_absent_content(resolved):
     still = build_requests(_row("visual", {"description": "A dashboard screenshot."}), resolved)[0]
-    video = build_requests(_row("visual", {"description": "A talking head.", "is_video": True}), resolved)[0]
-    assert "video_style" not in still.questions and "person_on_camera" not in still.questions
+    no_flag = build_requests(_row("visual", {"description": "x"}, facts={"is_video": False}), resolved)[0]
+    video = build_requests(_row("visual", {"description": "A talking head."}, facts={"is_video": True}), resolved)[0]
+    for req in (still, no_flag):
+        assert "video_style" not in req.questions and "person_on_camera" not in req.questions
     assert {"video_style", "person_on_camera", "captions_present"} <= set(video.questions)
-    whole = build_requests(_row("whole", {"hook": "h", "body": "b"}), resolved)[0]
+    # The facts flag selects questions but never reaches Jev.
+    assert video.state == {"description": "A talking head."}
+    whole = build_requests(_row("whole", {"hook": {"text": "h"}, "body": {"text": "b"}}), resolved)[0]
     assert "visual_carries_hook" not in whole.questions
+    with_visual = build_requests(_row("whole", {"hook": {"text": "h"}, "visual": {"description": "d"}}), resolved)[0]
+    assert "visual_carries_hook" in with_visual.questions
+
+
+def test_only_if_works_without_a_facts_column(resolved):
+    row = _row("visual", {"description": "x"})
+    del row["facts"]  # databases before migration 0003
+    assert "video_style" not in build_requests(row, resolved)[0].questions
+
+
+def test_only_if_conditions_in_shipped_packs():
+    resolved = load_packs(["core", "b2b-data"])
+    conditions = {q.only_if for qs in resolved.elements.values() for q in qs.values()} - {None}
+    assert conditions == {"facts.is_video", "payload.visual", "payload.ad_stats", "payload.ad_visual"}
 
 
 def test_two_step_hook(resolved):
     candidates = {"c0": "Your list is lying to you.", "c1": "Half your emails bounce.", "c2": "Fix it today."}
-    payload = {"hook_text": "Your list is lying to you. Half your emails bounce. Fix it today.", "facts": {"word_count": 13}}
+    payload = {"text": "Your list is lying to you. Half your emails bounce. Fix it today.", "image_text": "Bad data?"}
     first, second = build_requests(_row("hook", payload, candidates=candidates), resolved)
     assert first.kind == "hook_candidate" and list(first.questions) == ["hook_candidate"]
     assert first.state == {"candidates": candidates}
@@ -382,15 +421,15 @@ def test_two_step_hook(resolved):
     assert not any(c in json.dumps(first.jev_questions()) for c in candidates.values())
     assert second.needs_hook_choice and "hook_candidate" not in second.questions
     chosen = second.with_hook_choice("c1")
-    assert chosen.state == {"hook_text": "Half your emails bounce.", "facts": {"word_count": 13}}
+    assert chosen.state == {"text": "Half your emails bounce.", "image_text": "Bad data?"}
     assert not chosen.needs_hook_choice and chosen.questions == second.questions
     with pytest.raises(RequestBuildError):
         second.with_hook_choice("c9")
 
 
 def test_single_candidate_skips_the_choice(resolved):
-    reqs = build_requests(_row("hook", {"hook_text": "x"}, candidates={"c0": "Only line."}), resolved)
-    assert len(reqs) == 1 and reqs[0].state["hook_text"] == "Only line." and not reqs[0].needs_hook_choice
+    reqs = build_requests(_row("hook", {"text": "x"}, candidates={"c0": "Only line."}), resolved)
+    assert len(reqs) == 1 and reqs[0].state["text"] == "Only line." and not reqs[0].needs_hook_choice
 
 
 @pytest.mark.parametrize(
@@ -400,6 +439,8 @@ def test_single_candidate_skips_the_choice(resolved):
         _row("hook", payload=None) | {"payload": "[1, 2]"},
         _row("hook", candidates={"c0": "a", "x1": "b"}),
         _row("hook", candidates={"c0": "a", "c1": ""}),
+        _row("hook", candidates={"c0": "a", "c4": "b"}),  # T2 writes at most c0..c3
+        _row("hook", facts={"word_count": 1}) | {"facts": "not json"},
         _row("hook", payload=None) | {"payload_sha256": None},
     ],
 )

@@ -1,6 +1,7 @@
 """Question packs: load, merge and validate them, and build Jev requests from element rows.
 
-A pack is a YAML file `packs/<name>.yaml` (format documented at the top of `packs/core.yaml`).
+A pack is a YAML file `<name>.yaml` in the `adsaudit.question_packs` package, loaded through
+importlib.resources so it ships in the wheel (format documented at the top of `core.yaml`).
 `load_packs(names)` resolves a list of packs in order:
 
 - Option sets merge by name: a later pack's set replaces an earlier one's (that's how an
@@ -13,15 +14,18 @@ A pack is a YAML file `packs/<name>.yaml` (format documented at the top of `pack
 - Every instruction gets its pack's `injection_note` appended.
 - Every element's questions pass `client.validate_questions`, and every choice must include a
   fallback option (other, unclear, none or mixed_unclear; design spec 4.1 #6).
+- `only_if` is `payload.<field>` or `facts.<key>`: the question is asked only when that payload
+  field, or that key of the row's `facts` JSON (code facts, never sent to Jev), is truthy.
 - `pack_version` is "core@1+b2b-data@1#<sha8>", the sha8 hashing every resolved definition, so
   any change to wording, options, thresholds or the note gives a new version.
 - A pack marked `frozen: true` must carry `frozen_hash` = `pack_content_hash` of its content;
   any edit after freezing fails the load.
 
 `build_requests(element_row, resolved)` turns one `elements` row into Jev requests: state is that
-element's payload and nothing else (spec 4.1 #1). Two-step hooks: when the row has `candidates`,
-the first request is the `hook_candidate` choice over the candidate keys; the second request
-(`needs_hook_choice`) gets the chosen line as `payload["hook_text"]` via `with_hook_choice`.
+element's payload, exactly as stored, and nothing else (spec 4.1 #1). Two-step hooks: when the row
+has `candidates` (keys c0..c3), the first request is the `hook_candidate` choice over those keys;
+the second request (`needs_hook_choice`) gets the chosen line as `payload["text"]` via
+`with_hook_choice`. Payload shapes are documented in `adsaudit.elements`.
 """
 
 from __future__ import annotations
@@ -31,6 +35,8 @@ import json
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
+from importlib import resources
+from importlib.resources.abc import Traversable
 from pathlib import Path
 from typing import Any, Literal
 
@@ -40,17 +46,18 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_valida
 from adsaudit.errors import UserError
 from adsaudit.judge.client import JevValidationError, validate_questions
 
-# From a source checkout, packs live at the repo root next to the package.
-PACKS_DIR = Path(__file__).resolve().parent.parent / "packs"
+PACKS_PACKAGE = "adsaudit.question_packs"
+PACKS_DIR: Traversable = resources.files(PACKS_PACKAGE)
 
 FALLBACK_OPTIONS = frozenset({"other", "unclear", "none", "mixed_unclear"})
 HOOK_CANDIDATE_ID = "hook_candidate"
 HOOK_ELEMENT = "hook"
-HOOK_FIELD = "hook_text"
+HOOK_FIELD = "text"
 
 _NAME = re.compile(r"^[a-z0-9][a-z0-9-]*$")
 _ID = re.compile(r"^[a-z][a-z0-9_]*$")
-_CANDIDATE_KEY = re.compile(r"^c[0-9]$")
+_CANDIDATE_KEY = re.compile(r"^c[0-3]$")
+_ONLY_IF = re.compile(r"^(payload|facts)\.([a-z][a-z0-9_]*)$")
 _OPTION_SLOT = "{option}"
 _KEY_SLOT = "{key}"
 _HASH_EXCLUDED = ("frozen", "frozen_hash")
@@ -105,6 +112,10 @@ class _QuestionDef(_Strict):
                 raise ValueError("a choice question needs criteria or options_from")
             if self.type == "choice" and isinstance(self.criteria, list):
                 raise ValueError("choice criteria must be a map of option -> description")
+        if self.only_if is not None and not _ONLY_IF.match(self.only_if):
+            raise ValueError(
+                f"only_if must be payload.<field> or facts.<key> (lowercase, underscores), got {self.only_if!r}"
+            )
         if self.review_threshold is not None:
             low_noul = self.type in ("noul", "noul_per_option")
             high = 0.5 if low_noul else 1.0
@@ -192,10 +203,19 @@ class ResolvedPacks:
     elements: Mapping[str, Mapping[str, Question]]
     hook_candidate: HookCandidate | None
 
-    def questions_for(self, element: str, payload: Mapping[str, Any]) -> dict[str, Question]:
-        """The element's questions that apply to this payload (`only_if` fields must be set)."""
+    def questions_for(
+        self, element: str, payload: Mapping[str, Any], facts: Mapping[str, Any] | None = None
+    ) -> dict[str, Question]:
+        """The element's questions whose `only_if` condition holds for this payload and facts."""
         questions = self.elements.get(element, {})
-        return {qid: q for qid, q in questions.items() if q.only_if is None or payload.get(q.only_if)}
+        return {qid: q for qid, q in questions.items() if _condition_holds(q.only_if, payload, facts or {})}
+
+
+def _condition_holds(only_if: str | None, payload: Mapping[str, Any], facts: Mapping[str, Any]) -> bool:
+    if only_if is None:
+        return True
+    source, key = only_if.split(".", 1)
+    return bool((payload if source == "payload" else facts).get(key))
 
 
 def pack_content_hash(data: Mapping[str, Any]) -> str:
@@ -227,10 +247,10 @@ def _construct_unique_mapping(loader: _UniqueKeyLoader, node: yaml.MappingNode, 
 _UniqueKeyLoader.add_constructor(yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG, _construct_unique_mapping)
 
 
-def _read_pack(name: str, packs_dir: Path) -> tuple[_PackFile, dict]:
+def _read_pack(name: str, packs_dir: Traversable | Path) -> tuple[_PackFile, dict]:
     if not isinstance(name, str) or not _NAME.match(name):
         raise PackError(f"bad pack name {name!r}: use lowercase letters, digits and hyphens")
-    path = packs_dir / f"{name}.yaml"
+    path = packs_dir.joinpath(f"{name}.yaml")
     if not path.is_file():
         raise PackError(f"no pack {name!r} in {packs_dir}")
     try:
@@ -313,14 +333,17 @@ def _resolve_question(
     return {qid: Question(qid, pack.pack, qdef.type, _with_note(qdef.instructions, note), criteria, threshold, qdef.only_if)}
 
 
-def load_packs(names: list[str] | tuple[str, ...], packs_dir: Path | None = None) -> ResolvedPacks:
-    """Resolve packs in order (later option sets override earlier ones). Raises PackError."""
+def load_packs(names: list[str] | tuple[str, ...], packs_dir: Traversable | Path | None = None) -> ResolvedPacks:
+    """Resolve packs in order (later option sets override earlier ones). Raises PackError.
+
+    packs_dir defaults to the shipped `adsaudit.question_packs`; pass a folder to load others.
+    """
     names = tuple(names)
     if not names:
         raise PackError("no packs given; list at least one, e.g. packs: [core]")
     if len(set(names)) != len(names):
         raise PackError(f"duplicate pack names in {list(names)}")
-    packs_dir = Path(packs_dir) if packs_dir is not None else PACKS_DIR
+    packs_dir = PACKS_DIR if packs_dir is None else packs_dir
     packs = [_read_pack(name, packs_dir)[0] for name in names]
 
     option_sets: dict[str, dict[str, str]] = {}
@@ -412,6 +435,26 @@ def _row_value(row: Any, key: str) -> Any:
     return row[key]  # sqlite3.Row or a dict
 
 
+def _optional_value(row: Any, key: str) -> Any:
+    """A column that older databases lack (facts arrives with migration 0003)."""
+    try:
+        return row[key]
+    except (KeyError, IndexError):
+        return None
+
+
+def _parse_facts(raw: str | None, where: str) -> dict:
+    if raw is None:
+        return {}
+    try:
+        facts = json.loads(raw)
+    except ValueError:
+        raise RequestBuildError(f"{where}: facts are not valid JSON") from None
+    if not isinstance(facts, dict):
+        raise RequestBuildError(f"{where}: facts must be a JSON object")
+    return facts
+
+
 def _parse_candidates(raw: str | None, where: str) -> dict[str, str] | None:
     if raw is None:
         return None
@@ -423,7 +466,7 @@ def _parse_candidates(raw: str | None, where: str) -> dict[str, str] | None:
         raise RequestBuildError(f"{where}: candidates must be a non-empty JSON object")
     for key, text in candidates.items():
         if not _CANDIDATE_KEY.match(key) or not isinstance(text, str) or not text.strip():
-            raise RequestBuildError(f"{where}: candidate keys must be c0..c9 with non-empty text, got key {key!r}")
+            raise RequestBuildError(f"{where}: candidate keys must be c0..c3 with non-empty text, got key {key!r}")
     return candidates
 
 
@@ -449,7 +492,8 @@ def build_requests(element_row: Any, resolved: ResolvedPacks) -> list[JevRequest
     state_sha = _row_value(element_row, "payload_sha256")
     if not state_sha:
         raise RequestBuildError(f"{where}: payload_sha256 is missing")
-    questions = resolved.questions_for(element, payload)
+    facts = _parse_facts(_optional_value(element_row, "facts"), where)
+    questions = resolved.questions_for(element, payload, facts)
     if not questions:
         return []
     main = JevRequest(unit_id, element, state_sha, payload, questions)
