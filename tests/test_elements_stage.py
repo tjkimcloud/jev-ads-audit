@@ -137,11 +137,18 @@ def test_payload_hash_and_skips_are_consistent(setup):
     for r in conn.execute("SELECT * FROM elements"):
         if r["skipped_reason"]:
             assert r["payload"] is None and r["payload_sha256"] is None and r["candidates"] is None
+            assert r["facts"] is None
         else:
             assert r["payload_sha256"] == hashlib.sha256(r["payload"].encode("utf-8")).hexdigest()
             payload = json.loads(r["payload"])
             # Canonical JSON: sorted keys, compact, non-ASCII kept.
             assert r["payload"] == json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+            # The payload is exactly what Jev sees: code facts live in their own column.
+            assert "facts" not in r["payload"]
+            assert (r["facts"] is not None) == (r["element"] in ("hook", "body"))
+            if r["facts"] is not None:
+                facts = json.loads(r["facts"])
+                assert r["facts"] == json.dumps(facts, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
 
 
 def test_truncation_and_candidates_from_stored_cutoff(setup):
@@ -152,7 +159,7 @@ def test_truncation_and_candidates_from_stored_cutoff(setup):
     assert payload["text"].endswith("before it reaches your CRM,")  # cut at the word boundary before 150
     assert len(payload["text"]) <= 150
     assert payload["image_text"] == "Stop paying per record"
-    assert payload["facts"]["truncated"] is True
+    assert json.loads(hook["facts"])["truncated"] is True
     assert json.loads(hook["candidates"]) == {
         "c0": "Your reps waste hours on bad numbers.",
         "c1": "Bad data kills pipeline.",
@@ -172,21 +179,22 @@ def test_reels_hook_excludes_primary_text(setup):
 def test_google_search_headline_split(setup):
     ws, root, conn, run_id = setup
     build_elements(conn, ws, run_id, ws_root=root)
-    hook = json.loads(_el(conn, "google:CR00000000000000000002#v0", "hook")["payload"])
+    hook_row = _el(conn, "google:CR00000000000000000002#v0", "hook")
+    hook = json.loads(hook_row["payload"])
     offer = json.loads(_el(conn, "google:CR00000000000000000002#v0", "offer")["payload"])
     assert hook["headline"] == "Globex Leads Alternative"
-    assert hook["facts"]["named_competitors"] == ["Globex Leads"]
+    assert json.loads(hook_row["facts"])["named_competitors"] == ["Globex Leads"]
     assert offer == {"headlines": ["Switch to Acme Data", "No Per-Record Fees"], "display_path": "compare"}
 
 
 def test_competitor_mentions_and_stats(setup):
     ws, root, conn, run_id = setup
     build_elements(conn, ws, run_id, ws_root=root)
-    body = json.loads(_el(conn, "linkedin:700000002#v0", "body")["payload"])
-    assert body["facts"]["named_competitors"] == ["Globex Leads"]
-    initech = json.loads(_el(conn, "google:CR00000000000000000011#v0", "hook")["payload"])
-    assert initech["facts"]["named_competitors"] == ["Acme Data"]  # its own name is not a competitor
-    stats = json.loads(_el(conn, "linkedin:700000003#v0", "body")["payload"])["facts"]["stats"]
+    body = json.loads(_el(conn, "linkedin:700000002#v0", "body")["facts"])
+    assert body["named_competitors"] == ["Globex Leads"]
+    initech = json.loads(_el(conn, "google:CR00000000000000000011#v0", "hook")["facts"])
+    assert initech["named_competitors"] == ["Acme Data"]  # its own name is not a competitor
+    stats = json.loads(_el(conn, "linkedin:700000003#v0", "body")["facts"])["stats"]
     assert {"kind": "percent", "text": "98%"} in stats
 
 
@@ -317,3 +325,37 @@ def test_documented_schema_matches_output(setup):
         for key in json.loads(payload):
             assert f"| {element} | `{key}`" in doc or (element == "whole" and key in ("hook", "body", "offer")), (
                 element, key)
+            assert key != "facts"
+    for (facts,) in conn.execute("SELECT facts FROM elements WHERE facts IS NOT NULL"):
+        for key in json.loads(facts):
+            assert f"`{key}`" in doc, key
+
+
+def test_facts_only_change_keeps_payload_hash(setup):
+    """New brand names change named_competitors (a fact) but not what Jev sees: no re-judging."""
+    from adsaudit.config.schema import Brand
+
+    ws, root, conn, run_id = setup
+    build_elements(conn, ws, run_id, ws_root=root)
+    before = _rows(conn)
+    ws2 = ws.model_copy(update={"brands": [*ws.brands, Brand(name="Bad Data", role="competitor")]})
+    report = build_elements(conn, ws2, run_id, ws_root=root)
+    after = _rows(conn)
+    changed = {k for k in before if before[k] != after[k]}
+    assert ("linkedin:700000001#v0", "hook") in changed
+    for key in changed:
+        assert after[key]["payload"] == before[key]["payload"]
+        assert after[key]["payload_sha256"] == before[key]["payload_sha256"]
+        assert after[key]["rid"] == before[key]["rid"]
+        assert {k for k in after[key] if after[key][k] != before[key][k]} == {"facts"}
+    hook_facts = json.loads(after[("linkedin:700000001#v0", "hook")]["facts"])
+    assert hook_facts["named_competitors"] == ["Bad Data"]
+    assert report.updated == len(changed) and report.inserted == 0
+
+
+def test_migration_0003_adds_facts_column(tmp_path):
+    with database(tmp_path / "a.db") as conn:
+        cols = {r["name"] for r in conn.execute("PRAGMA table_info(elements)")}
+        versions = {r[0] for r in conn.execute("SELECT version FROM schema_migrations")}
+    assert "facts" in cols
+    assert "0003_element_facts" in versions

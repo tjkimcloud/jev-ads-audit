@@ -109,6 +109,7 @@ class Element:
     extraction_method: str | None
     candidates: dict[str, str] | None
     skipped_reason: str | None
+    facts: dict[str, Any] | None = None  # code facts; stored beside the payload, never sent to Jev
 
 
 @dataclass
@@ -306,18 +307,18 @@ def _skipped(name: str, reason: str) -> Element:
     return Element(name, None, None, None, reason)
 
 
-def _with_facts(part: _Part, competitors: list[str], *, hook: bool = False) -> dict[str, Any]:
+def _facts(part: _Part, competitors: list[str], *, hook: bool = False) -> dict[str, Any]:
     text = "\n".join(v for v in part.fields.values() if isinstance(v, str))
     facts = compute_facts(text, competitors)
     if hook:
         facts["truncated"] = part.truncated
-    return {**part.fields, "facts": facts}
+    return facts
 
 
-def _from_part(name: str, part: _Part, payload: dict[str, Any] | None = None) -> Element:
+def _from_part(name: str, part: _Part, facts: dict[str, Any] | None = None) -> Element:
     if not part.present:
         return _skipped(name, part.missing or NO_AD_TEXT)
-    return Element(name, payload if payload is not None else dict(part.fields), part.method, part.candidates, None)
+    return Element(name, dict(part.fields), part.method, part.candidates, None, facts)
 
 
 def _visual(u: UnitIn, route: str) -> Element:
@@ -361,8 +362,8 @@ def extract_unit(u: UnitIn, ctx: Context) -> list[Element]:
     )
     page_reason = _page_reason(u)
     out = {
-        "hook": _from_part("hook", hook, _with_facts(hook, competitors, hook=True) if hook.present else None),
-        "body": _from_part("body", body, _with_facts(body, competitors) if body.present else None),
+        "hook": _from_part("hook", hook, _facts(hook, competitors, hook=True) if hook.present else None),
+        "body": _from_part("body", body, _facts(body, competitors) if body.present else None),
         "offer": _from_part("offer", offer),
         "visual": _visual(u, route),
         "whole": whole,

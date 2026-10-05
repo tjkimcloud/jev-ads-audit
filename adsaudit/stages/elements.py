@@ -7,10 +7,12 @@ gets eight rows (`adsaudit.elements.extract.ELEMENTS`). Payload shapes are docum
 - Current only: the `current_variants` / `current_assets` views (migration 0002: shown by the
   ad's newest observation). Element rows for variants that stopped being current are left as
   they are; nothing is deleted.
-- Storage: `payload` and `candidates` are canonical JSON (sorted keys, compact, UTF-8), and
-  `payload_sha256` is the SHA-256 of the stored payload text (NULL when skipped). Rows are
-  upserted with `ON CONFLICT DO UPDATE`, never `INSERT OR REPLACE`, so judgments keep pointing at
-  the same row; a row is rewritten only when its payload, candidates, method or skip changed.
+- Storage: `payload`, `candidates` and `facts` are canonical JSON (sorted keys, compact,
+  UTF-8). `payload` is exactly what Jev sees; code facts go in the `facts` column (migration
+  0003). `payload_sha256` is the SHA-256 of the stored payload text only (NULL when skipped), so
+  a change in facts alone updates `facts` and leaves the hash, and the judgments, as they are.
+  Rows are upserted with `ON CONFLICT DO UPDATE`, never `INSERT OR REPLACE`, so judgments keep
+  pointing at the same row; a row is written only when one of its stored values changed.
 - One transaction per unit; the stage opens its own, so don't call it inside `transaction()`.
   A unit whose extraction raises is logged to `failures` (error type only, never ad text) and
   the rest continue. Database errors propagate.
@@ -152,10 +154,13 @@ def _row(u: UnitIn, e: Element) -> dict[str, Any]:
         "candidates": canonical_json(e.candidates) if e.candidates is not None else None,
         "skipped_reason": e.skipped_reason,
         "payload_sha256": hashlib.sha256(payload.encode("utf-8")).hexdigest() if payload is not None else None,
+        "facts": canonical_json(e.facts) if e.facts is not None and payload is not None else None,
     }
 
 
-_COMPARED = ("record_id", "variant_id", "payload", "extraction_method", "candidates", "skipped_reason", "payload_sha256")
+_COMPARED = (
+    "record_id", "variant_id", "payload", "extraction_method", "candidates", "skipped_reason", "payload_sha256", "facts",
+)
 
 _UPSERT = f"""
     INSERT INTO elements (unit_id, element, {", ".join(_COMPARED)})

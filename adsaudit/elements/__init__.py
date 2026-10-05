@@ -12,9 +12,12 @@ match, subject. Exactly one of these holds:
 - `payload` is a JSON object and `skipped_reason` is NULL: the judge asks about it.
 - `payload` is NULL and `skipped_reason` names why: the judge skips it.
 
-`payload` and `candidates` are canonical JSON (sorted keys, compact separators, non-ASCII kept).
-`payload_sha256` = SHA-256 of the stored `payload` text; NULL when skipped. A judgment is
-current when its `state_sha256` equals the element's `payload_sha256`.
+`payload` is exactly what Jev sees, nothing more. Code facts are stored beside it in the `facts`
+column (migration 0003) and are never sent to Jev. `payload`, `candidates` and `facts` are
+canonical JSON (sorted keys, compact separators, non-ASCII kept). `payload_sha256` = SHA-256 of
+the stored `payload` text only; NULL when skipped. A judgment is current when its
+`state_sha256` equals the element's `payload_sha256`, so a change in facts alone (for example a
+brand added to the workspace) updates `facts` without making judgments stale.
 
 Payload schema
 --------------
@@ -32,10 +35,8 @@ material (no nulls, empty strings or empty lists). All text is untrusted ad copy
 | hook | `cover_text` | str | Document ad cover page OCR text |
 | hook | `opening_line` | str | Message ad: first line of the message |
 | hook | `largest_text` | str | Display ad: first line of the render's OCR text |
-| hook | `facts` (req) | object | Code facts over the hook's text fields (below), plus `truncated` (bool) |
 | body | `text` | str | Full primary text; description (search, text/spotlight, ChatGPT); message body; display render text after its first line |
 | body | `transcript` | str | Full transcript (YouTube; Reels/Stories together with `text`) |
-| body | `facts` (req) | object | Code facts over the body's text fields (below) |
 | offer | `headline` | str | Headline under the image / CTA headline (feed, video, carousel, document, YouTube) |
 | offer | `cta` | str | CTA button or link text |
 | offer | `card_headlines` | list[str] | Carousel: every card's headline, in card order |
@@ -43,16 +44,19 @@ material (no nulls, empty strings or empty lists). All text is untrusted ad copy
 | offer | `display_path` | str | Google search display URL path ("pricing") |
 | offer | `render_text` | str | Display ad: the render's full OCR text (the CTA is somewhere in it) |
 | offer | `lead_form` | true | The ad opens a lead-gen form |
-| whole | `hook`, `body`, `offer` | object | The hook/body/offer payloads above without `facts`; each present only when that element isn't skipped. (`visual` joins in B1-B.) |
-| subject | `ad` (req) | object | The body payload without `facts` (the hook's when the body is missing) |
+| whole | `hook`, `body`, `offer` | object | The hook/body/offer payloads above; each present only when that element isn't skipped. (`visual` joins in B1-B.) |
+| subject | `ad` (req) | object | The body payload (the hook's when the body is missing) |
 | subject | `subject` (req) | object | `name` (req), `positioning` (req), `proof_points` (list[str], when a file is configured) |
 | visual, page, match | - | - | Always skipped in B1-A (no vision or landing pages yet) |
 
-`facts` (computed in code, never asked of Jev): `word_count` int, `char_count` int,
+Facts column
+------------
+`facts` (hook and body rows only; NULL for other elements and for skipped rows), computed in
+code over the element's text fields, never asked of Jev: `word_count` int, `char_count` int,
 `contains_number` bool, `stats` list of {`kind`: range|money|percent|plus|multiple, `text`: as
 written}, `named_competitors` list[str] (workspace brand names other than the advertiser's own,
 as configured), `is_question` bool (opening sentence ends with "?"), `reading_level` float|null
-(Flesch reading ease). The request builder may leave `facts` out of what it sends to Jev.
+(Flesch reading ease); hook only: `truncated` bool (the primary text was cut at "see more").
 
 Candidates
 ----------
