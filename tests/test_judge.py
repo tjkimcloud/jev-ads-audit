@@ -427,9 +427,8 @@ def test_elements_without_a_payload_hash_are_skipped(env, resolved):
     assert _count(conn, "SELECT COUNT(*) FROM failures") == 0
 
 
-def test_facts_select_questions_when_the_column_exists(env, resolved):
+def test_facts_select_questions_but_are_never_sent(env, resolved):
     ws, root, conn, run_id = env
-    conn.execute("ALTER TABLE elements ADD COLUMN facts TEXT")  # what migration 0003 adds
     unit = _add_unit(conn, 0)
     visual = {"description": "A founder talking to camera."}
     conn.execute(
@@ -627,3 +626,72 @@ def test_estimate_tokens_is_conservative():
     questions = {"q": {"type": "noul", "instructions": "y" * 600}}
     body = json.dumps({"model": "jev-1.13.0", "state": state, "questions": questions})
     assert estimate_tokens(state, questions) >= math.ceil(len(body) / 4)
+
+
+# --- end to end with the real elements stage ---------------------------------------------------
+
+
+@pytest.fixture
+def acme(tmp_path):
+    from adsaudit.stages.elements import build_elements
+    from adsaudit.stages.normalize import normalize
+
+    root = tmp_path / "acme"
+    root.mkdir()
+    shutil.copy(ACME / "workspace.yaml", root / "workspace.yaml")
+    ws = load_workspace(root)
+    with database(root / "audit.db") as conn:
+        run_id = start_run(conn, ws.name, "competitor", {"stages": ["normalize", "elements", "judge"]})
+        normalize(conn, ws, ACME / "raw", run_id, ws_root=root)
+        build_elements(conn, ws, run_id, ws_root=root)
+        yield ws, root, conn, run_id
+
+
+def test_acme_elements_then_judge_end_to_end(acme, resolved, monkeypatch):
+    ws, root, conn, run_id = acme
+    monkeypatch.setattr(judge_mod, "RATE_PER_SECOND", 10_000)  # the limiter has its own tests
+    rows = conn.execute("SELECT * FROM elements").fetchall()
+    ready = [r for r in rows if r["payload"] is not None]
+    with_candidates = [r for r in ready if r["candidates"] is not None]
+    assert ready and with_candidates  # the Acme set exercises the two-step hook
+    fake = FakeJev()
+    with patch(POST, side_effect=fake):
+        report = judge(conn, ws, run_id, ws_root=root, mode="pilot", resolved=resolved)
+    assert report.stopped is None and report.failed == 0
+    assert report.requests == len(ready) + len(with_candidates)
+    assert report.calls + report.cache_hits == report.requests
+    # Units with nothing to judge (e.g. the non-English ad) aren't counted as units with work.
+    ready_units = {r["unit_id"] for r in ready}
+    assert report.units == len(ready_units) < len({r["unit_id"] for r in rows})
+    assert report.elements_skipped == sum(1 for r in rows if r["payload"] is None and r["unit_id"] in ready_units)
+
+    # Every element with a payload has a current judgment for every question asked about it.
+    current = {}
+    for r in conn.execute(
+        "SELECT j.unit_id, j.element, j.question_id FROM judgments j JOIN elements e "
+        "ON e.unit_id = j.unit_id AND e.element = j.element AND e.payload_sha256 = j.state_sha256"
+    ):
+        current.setdefault((r["unit_id"], r["element"]), set()).add(r["question_id"])
+    for row in ready:
+        wanted = {qid for req in build_requests(row, resolved) for qid in req.questions}
+        assert current.get((row["unit_id"], row["element"])) == wanted, (row["unit_id"], row["element"])
+    assert not {k for k in current if k not in {(r["unit_id"], r["element"]) for r in ready}}
+
+    # What Jev saw is exactly the stored payload (or the chosen candidate as the hook's text), never facts.
+    sent_states = [b["state"] for b in fake.bodies]
+    stored = {r["payload"] for r in ready}
+    for state in sent_states:
+        assert "facts" not in state
+        if "candidates" in state:
+            continue
+        canonical = json.dumps(state, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+        chosen_hook = "text" in state and any(state["text"] in json.loads(r["candidates"]).values() for r in with_candidates)
+        assert canonical in stored or chosen_hook
+    for row in with_candidates:
+        assert {"candidates": json.loads(row["candidates"])} in sent_states
+
+    # A rerun is fully judged already: no calls.
+    with patch(POST) as post:
+        again = judge(conn, ws, run_id, ws_root=root, mode="pilot", resolved=resolved)
+    post.assert_not_called()
+    assert again.requests == 0
