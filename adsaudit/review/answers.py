@@ -34,7 +34,7 @@ def judgments_sql(*, current_variants_only: bool) -> str:
     )
     return f"""
 SELECT j.judgment_id, j.unit_id, j.element, j.question_id, j.pack, j.pack_version, j.model,
-       j.answer, j.probabilities, j.confidence, j.routed_to, j.at,
+       j.answer, j.probabilities, j.confidence, j.input_tokens, j.routed_to, j.at,
        e.record_id, e.variant_id, e.payload, a.platform, a.format, a.brand
 FROM judgments j
 JOIN elements e ON e.unit_id = j.unit_id AND e.element = j.element
