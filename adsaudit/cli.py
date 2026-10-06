@@ -11,6 +11,7 @@ import os
 import re
 import shutil
 import sys
+import unicodedata
 from importlib import resources
 from pathlib import Path
 
@@ -32,11 +33,30 @@ _WORKSPACE_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
 _WINDOWS_RESERVED = {"con", "prn", "aux", "nul", *(f"com{i}" for i in range(1, 10)), *(f"lpt{i}" for i in range(1, 10))}
 _TOP_LEVEL_NAME = re.compile(r"^name:.*$", re.M)
 _CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
+_LINE_SEPARATORS = {" ", " "}
+
+
+def _escape_char(c: str) -> str:
+    n = ord(c)
+    if n <= 0xFF:
+        return f"\\x{n:02x}"
+    if n <= 0xFFFF:
+        return f"\\u{n:04x}"
+    return f"\\U{n:08x}"
+
+
+def _unsafe(c: str) -> bool:
+    return bool(_CONTROL.match(c)) or c in _LINE_SEPARATORS or unicodedata.category(c) == "Cf"
 
 
 def _safe(text: object) -> str:
-    """Escape C0/C1 control characters and DEL as \\xNN so config or DB text can't drive the terminal."""
-    return _CONTROL.sub(lambda m: f"\\x{ord(m.group()):02x}", str(text))
+    """Escape text so config or DB content can't drive or disguise itself in the terminal.
+
+    Escaped: C0/C1 control characters and DEL (as \\xNN), Unicode format characters (category
+    Cf: bidi overrides and isolates, zero-width characters, BOM, soft hyphen, tag characters)
+    and U+2028/U+2029 line and paragraph separators (as \\xNN, \\uNNNN or \\UNNNNNNNN).
+    """
+    return "".join(_escape_char(c) if _unsafe(c) else c for c in str(text))
 
 
 def _safe_lines(text: object) -> str:
