@@ -2,7 +2,7 @@
 
 adsaudit collects public ads from LinkedIn, Meta, Google and ChatGPT, describes each creative, checks the landing page it points to, and uses Jev (TypeSafe's decision model) for fast, typed judgments on every element. The goal is competitor ad intelligence you can sort, filter and export, with the judgment calls made consistently.
 
-**Status:** Foundations (B0): workspace config, database, cost estimates, CSV export, the Jev client and privacy guards are in place. Collection and analysis arrive in later builds.
+**Status:** B1-A: data model, element finding, question packs, Jev judging, review page, eval and CSV import are in place, on top of the B0 foundations (workspace config, database, cost estimates, CSV export, privacy guards). Collection adapters arrive next; until then, ads come in as raw JSON records or through `import-csv`.
 
 ## Quickstart (no keys needed)
 
@@ -15,7 +15,16 @@ sh scripts/install-hooks.sh          # secret scan + private-data guard on every
 uv run adsaudit init acme            # creates workspaces/acme from the Acme template
 uv run adsaudit -w workspaces/acme status
 uv run adsaudit -w workspaces/acme estimate
+uv run adsaudit -w workspaces/acme run --stages normalize,elements,judge --dry-run   # no Jev calls
 uv run adsaudit -w workspaces/acme export --csv
+```
+
+With a Jev key in `.env`, drop `--dry-run` to judge the synthetic ads for real (a few cents at most), then review and measure:
+
+```bash
+uv run adsaudit -w workspaces/acme run --stages normalize,elements,judge
+uv run adsaudit -w workspaces/acme review           # confirm or correct judgments in the browser
+uv run adsaudit -w workspaces/acme eval             # agreement and calibration report
 ```
 
 The demo workspace is "Acme Data", with competitors "Globex Leads" and "Initech Intel". All fictional.
@@ -38,9 +47,15 @@ Keys go in `.env` (or your keychain), never in `workspace.yaml`. Set one Jev key
 | `init <name>` | Create a new workspace under `workspaces/`. |
 | `status` | Show what the workspace holds and its current state. |
 | `estimate [--pilot]` | Estimate cost before a run. Estimates are padded 25% and list their assumptions. `--pilot` sizes a small trial run. |
+| `run --stages normalize,elements,judge [--raw DIR] [--mode pilot\|full] [--limit N] [--dry-run] [--yes]` | Run pipeline stages in order under one recorded run. Raw records come from `<workspace>/raw` unless `--raw` is given. Before judging it shows the Jev estimate and asks when it is above `budgets.confirm_above_usd` (`--yes` skips the question). `--dry-run` plans the judge stage without calling Jev. |
+| `import-csv FILE --platform P [--out DIR]` | Turn a CSV of ads (one row per variant) into raw records for `run --stages normalize`. Writes to `<workspace>/raw` by default. |
+| `review [--reviewer NAME] [--no-browser]` | Open a local review page (127.0.0.1 only) to confirm or correct judgments. Ctrl-C stops it. |
+| `eval [--repeat N --yes]` | Write an agreement and calibration report from reviews to `<workspace>/reports/`. `--repeat N` re-asks Jev about N units (paid, needs `--yes`) to measure repeatability. |
 | `export --csv` | Export the workspace's data to CSV for spreadsheets. |
 
 Run commands against a workspace with `-w workspaces/<name>`.
+
+`ADSAUDIT_LIVE=1 uv run pytest tests/live -s` runs an opt-in check against the real Jev API (needs a key, costs well under a cent). The default test run and CI skip it.
 
 ## Privacy
 
