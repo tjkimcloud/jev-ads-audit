@@ -1,0 +1,103 @@
+{
+  "platform": "meta",
+  "library_id": "800000000000004",
+  "sub_platform": "feed",
+  "advertiser": {
+    "name": "Acme Data",
+    "platform_id": "100000000000001",
+    "kind": "page"
+  },
+  "library_url": "https://example.invalid/library/meta/800000000000004",
+  "format": "image",
+  "regions": [
+    "US"
+  ],
+  "first_seen": "2026-09-03",
+  "last_seen": null,
+  "still_active": true,
+  "paid_by": null,
+  "flags": {
+    "thought_leader": false,
+    "partnership": false,
+    "lead_form": false
+  },
+  "variants": [
+    {
+      "body": "Bounce rates over 5%? Your data is costing you meetings.",
+      "headline": "Fix your bounce rate",
+      "description": null,
+      "cta_text": "Learn More",
+      "display_url": null,
+      "destination_url": "https://www.acme-data.example/bounce",
+      "primary_text_cutoff": null,
+      "assets": [
+        {
+          "kind": "image",
+          "source_url": "https://example.invalid/acme-demo/fb-acme-mv-1.jpg",
+          "headline": null,
+          "destination_url": null,
+          "position": 0,
+          "width": 1080,
+          "height": 1350,
+          "duration_s": null,
+          "transcript": null,
+          "ocr_text": null
+        }
+      ]
+    },
+    {
+      "body": "What's a bad phone number worth? About four wasted minutes a dial.",
+      "headline": "Every dial counts",
+      "description": null,
+      "cta_text": "Learn More",
+      "display_url": null,
+      "destination_url": "https://www.acme-data.example/bounce",
+      "primary_text_cutoff": null,
+      "assets": [
+        {
+          "kind": "image",
+          "source_url": "https://example.invalid/acme-demo/fb-acme-mv-2.jpg",
+          "headline": null,
+          "destination_url": null,
+          "position": 0,
+          "width": 1080,
+          "height": 1350,
+          "duration_s": null,
+          "transcript": null,
+          "ocr_text": null
+        }
+      ]
+    },
+    {
+      "body": "Verified contact data with 98% accuracy, re-checked every month.",
+      "headline": "98% accuracy",
+      "description": null,
+      "cta_text": "Learn More",
+      "display_url": null,
+      "destination_url": "https://www.acme-data.example/bounce",
+      "primary_text_cutoff": null,
+      "assets": [
+        {
+          "kind": "image",
+          "source_url": "https://example.invalid/acme-demo/fb-acme-mv-3.jpg",
+          "headline": null,
+          "destination_url": null,
+          "position": 0,
+          "width": 1080,
+          "height": 1350,
+          "duration_s": null,
+          "transcript": null,
+          "ocr_text": null
+        }
+      ]
+    }
+  ],
+  "provenance": {
+    "source": "synthetic",
+    "adapter_version": "make_acme_ads/1",
+    "collected_at": "2026-10-01T12:00:00Z",
+    "filters": {
+      "seed": 20261001
+    }
+  }
+}

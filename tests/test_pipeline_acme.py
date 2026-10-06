@@ -210,8 +210,54 @@ def test_stages_run_in_order_and_unknown_stage_is_user_error(capsys, ws, jev):
 
 def test_missing_raw_folder_fails_the_run(capsys, ws, jev):
     code, _, err = run(capsys, "-w", str(ws), "run", "--stages", "normalize", "--raw", str(ws / "nope"))
-    assert code == 2 and "doesn't exist" in err
+    assert code == 2
+    assert "No raw ads yet: add JSON files to" in err and "import-csv" in err and "init NAME --demo" in err
     assert _latest_run(ws)["status"] == "failed"
+
+
+def test_init_without_demo_then_run_explains_how_to_get_ads(capsys, tmp_path, jev):
+    assert run(capsys, "init", "plain")[0] == 0
+    code, _, err = run(capsys, "-w", "workspaces/plain", "run", "--stages", "normalize")
+    assert code == 2
+    assert "No raw ads yet" in err and str(tmp_path / "workspaces" / "plain" / "raw") in err
+
+
+def test_packaged_demo_raw_matches_examples():
+    from importlib import resources
+
+    packaged = resources.files("adsaudit.templates").joinpath("demo_raw")
+    names = sorted(p.name for p in packaged.iterdir() if p.name.endswith(".json"))
+    expected = sorted(p.name for p in (ACME / "raw").glob("*.json"))
+    assert names == expected and len(names) == 60
+    for name in names:
+        assert packaged.joinpath(name).read_bytes() == (ACME / "raw" / name).read_bytes(), name
+
+
+def _readme_block() -> list[list[str]]:
+    """The README quickstart's `uv run adsaudit ...` lines, as argv lists (comments stripped)."""
+    readme = (ACME.parent.parent / "README.md").read_text(encoding="utf-8")
+    section = readme.split("## Quickstart", 1)[1].split("\n## ", 1)[0]
+    block = section.split("```bash", 1)[1].split("```", 1)[0]
+    cmds = []
+    for line in block.splitlines():
+        line = line.split("#", 1)[0].strip()
+        if line.startswith("uv run adsaudit "):
+            cmds.append(line.removeprefix("uv run adsaudit ").split())
+    return cmds
+
+
+def test_readme_quickstart_runs_end_to_end(capsys, tmp_path, jev):
+    cmds = _readme_block()
+    assert cmds[0] == ["init", "acme", "--demo"]
+    assert any(c[c.index("-w") + 2] == "run" and "--dry-run" in c for c in cmds if "-w" in c)
+    for argv in cmds:
+        code, out, err = run(capsys, *argv)
+        assert code == 0, (argv, err)
+    assert jev.bodies == []
+    ws = tmp_path / "workspaces" / "acme"
+    assert len(list((ws / "raw").glob("*.json"))) == 60
+    assert _count(ws, "SELECT COUNT(*) FROM ads") == 60
+    assert _count(ws, "SELECT COUNT(*) FROM judgments") == 0
 
 
 def _set_confirm_threshold(ws, value):

@@ -1,0 +1,58 @@
+{
+  "platform": "linkedin",
+  "library_id": "700000007",
+  "sub_platform": "feed",
+  "advertiser": {
+    "name": "Acme Data",
+    "platform_id": "acme-data",
+    "kind": "page"
+  },
+  "library_url": "https://example.invalid/library/linkedin/700000007",
+  "format": "image",
+  "regions": [
+    "US",
+    "UK"
+  ],
+  "first_seen": "2026-06-21",
+  "last_seen": "2026-07-27",
+  "still_active": false,
+  "paid_by": "Acme Data",
+  "flags": {
+    "thought_leader": true,
+    "partnership": false,
+    "lead_form": false
+  },
+  "variants": [
+    {
+      "body": "I spent ten years as an SDR manager. The single biggest drain on my team was dialing numbers that didn't connect. That's why I joined Acme Data.",
+      "headline": null,
+      "description": null,
+      "cta_text": null,
+      "display_url": null,
+      "destination_url": null,
+      "primary_text_cutoff": 120,
+      "assets": [
+        {
+          "kind": "image",
+          "source_url": "https://example.invalid/acme-demo/li-acme-tl.jpg",
+          "headline": null,
+          "destination_url": null,
+          "position": 0,
+          "width": 1200,
+          "height": 627,
+          "duration_s": null,
+          "transcript": null,
+          "ocr_text": null
+        }
+      ]
+    }
+  ],
+  "provenance": {
+    "source": "synthetic",
+    "adapter_version": "make_acme_ads/1",
+    "collected_at": "2026-10-01T12:00:00Z",
+    "filters": {
+      "seed": 20261001
+    }
+  }
+}

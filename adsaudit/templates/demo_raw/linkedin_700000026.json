@@ -1,0 +1,45 @@
+{
+  "platform": "linkedin",
+  "library_id": "700000026",
+  "sub_platform": "feed",
+  "advertiser": {
+    "name": "Initech Intel",
+    "platform_id": "initech-intel",
+    "kind": "page"
+  },
+  "library_url": "https://example.invalid/library/linkedin/700000026",
+  "format": "event",
+  "regions": [
+    "US",
+    "UK"
+  ],
+  "first_seen": "2026-07-14",
+  "last_seen": "2026-09-13",
+  "still_active": false,
+  "paid_by": null,
+  "flags": {
+    "thought_leader": false,
+    "partnership": false,
+    "lead_form": false
+  },
+  "variants": [
+    {
+      "body": "Roundtable for RevOps leaders: cleaning up your account hierarchy.",
+      "headline": "RevOps roundtable",
+      "description": null,
+      "cta_text": "Register",
+      "display_url": null,
+      "destination_url": "https://www.initech-intel.example/events/revops",
+      "primary_text_cutoff": null,
+      "assets": []
+    }
+  ],
+  "provenance": {
+    "source": "synthetic",
+    "adapter_version": "make_acme_ads/1",
+    "collected_at": "2026-10-01T12:00:00Z",
+    "filters": {
+      "seed": 20261001
+    }
+  }
+}

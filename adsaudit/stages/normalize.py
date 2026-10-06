@@ -287,7 +287,10 @@ def _fail(conn: sqlite3.Connection, report: NormalizeReport, run_id: str, name: 
 def normalize(conn: sqlite3.Connection, ws: Workspace, raw_dir: Path, run_id: str, *, ws_root: Path) -> NormalizeReport:
     raw_dir = Path(raw_dir)
     if not raw_dir.is_dir():
-        raise UserError(f"Raw folder {raw_dir} doesn't exist")
+        raise UserError(
+            f"No raw ads yet: add JSON files to {raw_dir}, import a CSV with `import-csv`, "
+            "or start from the demo with `init NAME --demo`"
+        )
     raw_root = raw_dir.resolve()
     archive_dir = WorkspacePaths(Path(ws_root)).raw / run_id
     index = _advertiser_index(ws)

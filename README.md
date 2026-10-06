@@ -12,7 +12,7 @@ Requires uv and gitleaks (`brew install gitleaks`, or see the gitleaks docs for 
 git clone <this repo> && cd <repo>
 uv sync
 sh scripts/install-hooks.sh          # secret scan + private-data guard on every commit and push
-uv run adsaudit init acme            # creates workspaces/acme from the Acme template
+uv run adsaudit init acme --demo     # workspaces/acme: the Acme template plus 60 synthetic raw ads
 uv run adsaudit -w workspaces/acme status
 uv run adsaudit -w workspaces/acme estimate
 uv run adsaudit -w workspaces/acme run --stages normalize,elements,judge --dry-run   # no Jev calls
@@ -44,7 +44,7 @@ Keys go in `.env` (or your keychain), never in `workspace.yaml`. Set one Jev key
 
 | Command | What it does |
 | --- | --- |
-| `init <name>` | Create a new workspace under `workspaces/`. |
+| `init <name> [--demo]` | Create a new workspace under `workspaces/`. `--demo` also copies 60 synthetic Acme ads into its `raw/` folder. |
 | `status` | Show what the workspace holds and its current state. |
 | `estimate [--pilot]` | Estimate cost before a run. Estimates are padded 25% and list their assumptions. `--pilot` sizes a small trial run. |
 | `run --stages normalize,elements,judge [--raw DIR] [--mode pilot\|full] [--limit N] [--dry-run] [--yes]` | Run pipeline stages in order under one recorded run. Raw records come from `<workspace>/raw` unless `--raw` is given. Before judging it shows the Jev estimate and asks when it is above `budgets.confirm_above_usd` (`--yes` skips the question). `--dry-run` plans the judge stage without calling Jev. |

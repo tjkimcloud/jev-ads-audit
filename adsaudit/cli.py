@@ -35,6 +35,7 @@ from adsaudit.stages.eval import run_eval
 from adsaudit.stages.runner import RunOptions, parse_stages, requests_for_eval, run_pipeline
 
 TEMPLATE_PACKAGE = "adsaudit.templates"
+DEMO_RAW = "demo_raw"  # synthetic Acme raw ads, a copy of examples/acme/raw
 _WORKSPACE_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
 _WINDOWS_RESERVED = {"con", "prn", "aux", "nul", *(f"com{i}" for i in range(1, 10)), *(f"lpt{i}" for i in range(1, 10))}
 _TOP_LEVEL_NAME = re.compile(r"^name:.*$", re.M)
@@ -105,6 +106,18 @@ def _read_template(path: str | None) -> str:
         raise UserError(f"template {path} must be UTF-8 encoded") from None
 
 
+def _copy_demo_raw(dest: Path) -> int:
+    """Copy the packaged synthetic Acme raw ads into dest. Returns how many were copied."""
+    source = resources.files(TEMPLATE_PACKAGE).joinpath(DEMO_RAW)
+    dest.mkdir(parents=True, exist_ok=True)
+    n = 0
+    for item in sorted(source.iterdir(), key=lambda p: p.name):
+        if item.name.endswith(".json") and item.is_file():
+            (dest / item.name).write_bytes(item.read_bytes())
+            n += 1
+    return n
+
+
 def cmd_init(args: argparse.Namespace, out: Console) -> int:
     name = args.name
     if not _WORKSPACE_NAME.match(name):
@@ -128,11 +141,17 @@ def cmd_init(args: argparse.Namespace, out: Console) -> int:
     try:
         (folder / "workspace.yaml").write_text(text, encoding="utf-8")
         load_workspace(folder)
+        demo_ads = _copy_demo_raw(WorkspacePaths(folder).raw) if args.demo else 0
     except BaseException:
         shutil.rmtree(folder, ignore_errors=True)
         raise
     _say(out, f"Created {folder / 'workspace.yaml'}")
-    _say(out, f"Next: edit it, then run `adsaudit -w {folder} status`.")
+    if demo_ads:
+        _say(out, f"Copied {demo_ads} synthetic demo ads to {WorkspacePaths(folder).raw}")
+    if demo_ads:
+        _say(out, f"Next: `adsaudit -w {folder} run --stages normalize,elements,judge --dry-run`.")
+    else:
+        _say(out, f"Next: edit it, then run `adsaudit -w {folder} status`.")
     return 0
 
 
@@ -332,6 +351,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_init = sub.add_parser("init", help="create ./workspaces/NAME from a template")
     p_init.add_argument("name", metavar="NAME")
     p_init.add_argument("--template", metavar="PATH", help="workspace.yaml to copy (default: the bundled Acme example)")
+    p_init.add_argument(
+        "--demo", action="store_true", help="also copy the synthetic Acme demo ads into the workspace's raw/ folder"
+    )
     p_init.set_defaults(func=cmd_init)
 
     p_status = sub.add_parser(
