@@ -97,44 +97,42 @@ TOKEN_UNIT = "input_token"
 
 @dataclass(frozen=True)
 class TokenFit:
-    """tokens ~= base + per_state_char * state_chars + per_question * n_questions
-    + per_question_char * question_chars, where the chars are lengths of the JSON-encoded state
-    and questions.
+    """tokens ~= base + per_state_char * state_chars + per_question_char * question_chars, where the
+    chars are len(json.dumps(...)) of the request's state and questions.
 
-    How it was fitted (two live TypeSafe calls, jev-1.13.0):
-      - 2026-10-03: a 3-question request (choice, noul, score), ~100 chars of state: 508 tokens.
-      - 2026-10-05: the 22-question body request from these packs, ~150 chars of state,
-        ~17,600 chars of question JSON: 912 tokens.
-    Two points can't pin four terms, so two are fixed by assumption and the other two solved:
-      - per_state_char = 0.25: the usual ~4 characters per token for English text.
-      - per_question_char = 0: the 22-question request carried ~17,600 chars of instructions and
-        options yet billed only 912 tokens, so instruction text barely bills (at most ~0.02
-        tokens/char even if every other term were zero). Jev seems to charge a per-question
-        overhead instead.
-      - Solving the two points then gives base ~= 421 and per_question ~= 20.6.
-    Uncertainty: exact on the two points, unvalidated elsewhere. Long ad copy (state) and very
-    short or very long question sets are the least certain. Treat it as +-50% until the pilot
-    adds measured points; reservations use RESERVATION_FACTOR x the fit, every commit records the
-    real billed tokens, and the spend guard warns when a call exceeds its reservation.
+    Fitted by non-negative least squares to 15 billed requests (jev-1.13.0, TypeSafe), kept in
+    tests/fixtures/jev_token_points.json:
+      - 13 live requests from a pilot run on the synthetic Acme ads (2026-10-06, core@2 pack:
+        hook, body, offer, whole and subject requests of 3-19 questions, 600-3,300 tokens), each
+        rebuilt exactly to measure its sizes.
+      - 2 earlier checks (3 short questions = 508 tokens; 22 short questions with ~150 chars of
+        copy = 912 tokens) whose question sizes weren't recorded and are assumed (~170 and ~100
+        chars per question).
+    Instruction and option text is billed at about 4.4 characters per token (the earlier
+    "per question, not per character" reading was wrong: it underestimated real packs ~3x). A
+    per-question term fitted to zero once characters were counted, so it is left out.
+    Error on the 15 points: underestimates by at most 4.2%, overestimates by at most 22% (the
+    short subject request). Uncertainty: the questions come from one pack, so the question-size
+    term rests on five distinct question sets; ad copy in the data is short (under ~200 chars),
+    so long copy is extrapolated. Reservations add RESERVATION_FACTOR on top, every commit records
+    the real billed tokens, and the spend guard warns when a call exceeds its reservation. Re-fit
+    when the pilot adds points (tests assert the fit stays within 10% under every point).
     """
 
-    base: float = 421.2
-    per_state_char: float = 0.25
-    per_question: float = 20.6
-    per_question_char: float = 0.0
+    base: float = 343.1
+    per_state_char: float = 0.3023
+    per_question_char: float = 0.2265
+
+    def from_sizes(self, state_chars: int, questions_chars: int) -> float:
+        return self.base + self.per_state_char * state_chars + self.per_question_char * questions_chars
 
     def tokens(self, state: Any, questions: dict) -> float:
-        return (
-            self.base
-            + self.per_state_char * len(json.dumps(state))
-            + self.per_question * len(questions)
-            + self.per_question_char * len(json.dumps(questions))
-        )
+        return self.from_sizes(len(json.dumps(state)), len(json.dumps(questions)))
 
     def describe(self) -> str:
         return (
-            f"tokens ~= {self.base:g} + {self.per_state_char:g}/state char + {self.per_question:g}/question "
-            f"+ {self.per_question_char:g}/question char (fit to 2 live calls, +-50% assumed)"
+            f"tokens ~= {self.base:g} + {self.per_state_char:g}/state char + {self.per_question_char:g}/question char "
+            "(NNLS fit to 15 billed requests: -4% to +22%)"
         )
 
 

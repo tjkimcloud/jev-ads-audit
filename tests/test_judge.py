@@ -775,18 +775,38 @@ def test_rate_is_below_jev_limit():
     assert judge_mod.RATE_PER_SECOND == 35
 
 
-def test_token_fit_reproduces_the_live_points():
-    resolved = load_packs(["core", "b2b-data"])
-    # Live 2026-10-03: a 3-question request (~100 chars of state) billed 508 input tokens.
-    three = {"q1": {"type": "noul", "instructions": "x"}, "q2": {"type": "noul", "instructions": "y"},
-             "q3": {"type": "noul", "instructions": "z"}}
-    state3 = {"text": "a" * 89}  # JSON ~100 chars
-    assert estimate_tokens(state3, three) == pytest.approx(508, abs=5)
-    # Live 2026-10-05: the 22-question body request with ~150 chars of state billed 912.
-    body_qs = {qid: q.jev() for qid, q in list(resolved.elements["body"].items())[:22]}
-    state22 = {"text": "b" * 139}  # JSON ~150 chars
-    assert len(body_qs) == 22
-    assert estimate_tokens(state22, body_qs) == pytest.approx(912, abs=5)
+TOKEN_POINTS = json.loads((Path(__file__).parent / "fixtures" / "jev_token_points.json").read_text())["points"]
+
+
+def test_token_fixture_has_the_live_and_earlier_points():
+    live = [p for p in TOKEN_POINTS if p["source"].startswith("live 2026-10-06")]
+    assert len(live) == 13 and len(TOKEN_POINTS) == 15
+
+
+@pytest.mark.parametrize("point", TOKEN_POINTS, ids=lambda p: p.get("element") or p["label"][:20])
+def test_token_fit_never_underestimates_a_recorded_request_by_more_than_10pct(point):
+    fitted = TOKEN_FIT.from_sizes(point["state_chars"], point["questions_chars"])
+    assert fitted >= 0.9 * point["tokens"], (fitted, point["tokens"])
+    # Reservations (fit x 1.5) cover every billed request.
+    assert fitted * judge_mod.RESERVATION_FACTOR >= point["tokens"]
+
+
+def test_token_fit_sizes_match_the_request_encoding():
+    state = {"text": "Half your emails bounce."}
+    qs = {"q": {"type": "noul", "instructions": "Is it?"}}
+    assert TOKEN_FIT.tokens(state, qs) == TOKEN_FIT.from_sizes(len(json.dumps(state)), len(json.dumps(qs)))
+
+
+def test_live_points_rebuild_to_the_recorded_sizes():
+    # The live points were measured on core@2 requests; the current core pack must still produce
+    # requests of a comparable size, or the fit needs re-measuring.
+    resolved = load_packs(["core"])
+    for point in TOKEN_POINTS:
+        if "element" not in point:
+            continue
+        qs = {qid: q.jev() for qid, q in resolved.elements[point["element"]].items()
+              if q.only_if is None}
+        assert len(qs) == point["n_questions"], point["element"]
 
 
 def test_reservation_is_one_and_a_half_times_the_fit():

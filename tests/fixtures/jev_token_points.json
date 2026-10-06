@@ -1,0 +1,152 @@
+{
+ "description": "Billed Jev input tokens for real requests (jev-1.13.0, TypeSafe), with the request sizes the token fit uses. Sizes are len(json.dumps(state)) and len(json.dumps(questions)). The live 2026-10-06 rows come from a pilot run on the fictional Acme synthetic ads with the core@2 pack; each was rebuilt exactly with build_requests. The two earlier checks did not record their sizes, so those are assumptions (see source).",
+ "model": "jev-1.13.0",
+ "points": [
+  {
+   "unit_id": "chatgpt:obs-0001#v0",
+   "element": "hook",
+   "tokens": 1243,
+   "state_chars": 82,
+   "n_questions": 5,
+   "questions_chars": 3941,
+   "instructions_chars": 1764,
+   "source": "live 2026-10-06, Acme pilot run (limit 3), rebuilt with build_requests"
+  },
+  {
+   "unit_id": "chatgpt:obs-0001#v0",
+   "element": "body",
+   "tokens": 3321,
+   "state_chars": 68,
+   "n_questions": 19,
+   "questions_chars": 13076,
+   "instructions_chars": 6611,
+   "source": "live 2026-10-06, Acme pilot run (limit 3), rebuilt with build_requests"
+  },
+  {
+   "unit_id": "chatgpt:obs-0001#v0",
+   "element": "offer",
+   "tokens": 946,
+   "state_chars": 21,
+   "n_questions": 3,
+   "questions_chars": 2614,
+   "instructions_chars": 956,
+   "source": "live 2026-10-06, Acme pilot run (limit 3), rebuilt with build_requests"
+  },
+  {
+   "unit_id": "chatgpt:obs-0001#v0",
+   "element": "whole",
+   "tokens": 1268,
+   "state_chars": 202,
+   "n_questions": 3,
+   "questions_chars": 3595,
+   "instructions_chars": 785,
+   "source": "live 2026-10-06, Acme pilot run (limit 3), rebuilt with build_requests"
+  },
+  {
+   "unit_id": "chatgpt:obs-0002#v0",
+   "element": "hook",
+   "tokens": 1234,
+   "state_chars": 55,
+   "n_questions": 5,
+   "questions_chars": 3941,
+   "instructions_chars": 1764,
+   "source": "live 2026-10-06, Acme pilot run (limit 3), rebuilt with build_requests"
+  },
+  {
+   "unit_id": "chatgpt:obs-0002#v0",
+   "element": "body",
+   "tokens": 3314,
+   "state_chars": 46,
+   "n_questions": 19,
+   "questions_chars": 13076,
+   "instructions_chars": 6611,
+   "source": "live 2026-10-06, Acme pilot run (limit 3), rebuilt with build_requests"
+  },
+  {
+   "unit_id": "chatgpt:obs-0002#v0",
+   "element": "offer",
+   "tokens": 945,
+   "state_chars": 18,
+   "n_questions": 3,
+   "questions_chars": 2614,
+   "instructions_chars": 956,
+   "source": "live 2026-10-06, Acme pilot run (limit 3), rebuilt with build_requests"
+  },
+  {
+   "unit_id": "chatgpt:obs-0002#v0",
+   "element": "whole",
+   "tokens": 1251,
+   "state_chars": 150,
+   "n_questions": 3,
+   "questions_chars": 3595,
+   "instructions_chars": 785,
+   "source": "live 2026-10-06, Acme pilot run (limit 3), rebuilt with build_requests"
+  },
+  {
+   "unit_id": "chatgpt:obs-0003#v0",
+   "element": "hook",
+   "tokens": 1245,
+   "state_chars": 86,
+   "n_questions": 5,
+   "questions_chars": 3941,
+   "instructions_chars": 1764,
+   "source": "live 2026-10-06, Acme pilot run (limit 3), rebuilt with build_requests"
+  },
+  {
+   "unit_id": "chatgpt:obs-0003#v0",
+   "element": "body",
+   "tokens": 3314,
+   "state_chars": 57,
+   "n_questions": 19,
+   "questions_chars": 13076,
+   "instructions_chars": 6611,
+   "source": "live 2026-10-06, Acme pilot run (limit 3), rebuilt with build_requests"
+  },
+  {
+   "unit_id": "chatgpt:obs-0003#v0",
+   "element": "offer",
+   "tokens": 946,
+   "state_chars": 19,
+   "n_questions": 3,
+   "questions_chars": 2614,
+   "instructions_chars": 956,
+   "source": "live 2026-10-06, Acme pilot run (limit 3), rebuilt with build_requests"
+  },
+  {
+   "unit_id": "chatgpt:obs-0003#v0",
+   "element": "whole",
+   "tokens": 1263,
+   "state_chars": 193,
+   "n_questions": 3,
+   "questions_chars": 3595,
+   "instructions_chars": 785,
+   "source": "live 2026-10-06, Acme pilot run (limit 3), rebuilt with build_requests"
+  },
+  {
+   "unit_id": "chatgpt:obs-0003#v0",
+   "element": "subject",
+   "tokens": 623,
+   "state_chars": 201,
+   "n_questions": 3,
+   "questions_chars": 1582,
+   "instructions_chars": 1378,
+   "source": "live 2026-10-06, Acme pilot run (limit 3), rebuilt with build_requests"
+  },
+  {
+   "label": "3 short questions (choice, noul, score), 2026-10-03",
+   "tokens": 508,
+   "state_chars": 100,
+   "n_questions": 3,
+   "questions_chars": 500,
+   "source": "live check 2026-10-03; state and question sizes not recorded, assumed (about 100 chars of state, about 170 chars per short question)"
+  },
+  {
+   "label": "22 short questions, 2026-10-05",
+   "tokens": 912,
+   "state_chars": 150,
+   "n_questions": 22,
+   "questions_chars": 2200,
+   "source": "live check 2026-10-05; state about 150 chars (reported); question sizes not recorded, assumed about 100 chars per short question"
+  }
+ ]
+}
