@@ -175,9 +175,10 @@ elements:
         type: choice
         instructions: >-
           The input is the opening of one ad: what a reader sees before deciding to keep
-          reading. Choose the device this opening mainly relies on to get attention. When it
-          uses more than one, choose the first that applies in this order: direct_offer,
-          news_launch, stat_led, social_proof, question, contrarian, pain, outcome, curiosity.
+          reading. Choose the device this opening mainly relies on to get attention. If several
+          devices are present, choose by the opening's form, in this order: question (phrased as
+          a question) > stat_led (starts with a number) > direct_offer > news_launch >
+          social_proof > contrarian > curiosity > pain/outcome.
         criteria:
           pain:
             definition: >-
@@ -333,9 +334,9 @@ elements:
         type: choice
         instructions: >-
           The input is the body copy of one ad. Choose the strongest kind of proof the copy
-          offers for its claims. When it offers more than one, choose the first that applies
-          in this order: metric, customer, comparison, assertion. Choose none only when the
-          copy makes no claim that would need proof.
+          offers for its claims. If several kinds are present, choose the first that applies:
+          customer (a named or described customer, testimonial or result) > metric (a number
+          attached to a result or a method) > comparison > assertion > none.
         criteria:
           metric:
             definition: >-
@@ -499,29 +500,26 @@ elements:
           to take it. Pick the level that describes the offer; each level stands on its own.
         criteria:
           - >-
-            Nothing: the reader only reads or watches more.
+            The reader clicks to read and gives nothing.
             Example: "Learn more."
           - >-
-            Contact details: the reader fills in a form to get content or a seat at an event.
+            The reader gives contact details for content or an event seat.
             Example: "Download the guide."
           - >-
-            Their own time with the product: the reader signs up and tries it, with no payment.
+            The reader creates an account to use a trial, free plan or tool.
             Example: "Start your free trial."
           - >-
-            Scheduled time with the vendor: the reader books a meeting to see the product.
+            The reader schedules a meeting to see the product.
             Example: "Book a 20-minute demo."
           - >-
-            A buying conversation: the reader asks sales for a quote or to start a purchase.
+            The reader starts a buying conversation, requests pricing, or buys.
             Example: "Get a quote from our sales team."
-          - >-
-            Money: the reader buys or subscribes straight away.
-            Example: "Buy now: $49 a month."
       offer_is_free:
         type: noul
         instructions: >-
-          The input is the offer of one ad. Can the reader take this offer without paying any
-          money? Yes for "Free trial", "Download the free guide" or "Book a demo"; no for "Buy
-          now", "Subscribe for $49 a month" or "Save 20% on annual plans".
+          The input is the offer of one ad. Does the offer give the reader something of value at
+          no charge (a trial, free plan or tool, guide, template, or event seat)? Yes for 'Free
+          guide'; no for 'Book a demo', 'Talk to sales', 'Buy now' or a plain 'Learn more'.
 
   visual:
     questions:

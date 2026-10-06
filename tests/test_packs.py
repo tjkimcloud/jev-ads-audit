@@ -139,8 +139,20 @@ def test_core_choice_options_follow_spec_plus_fallbacks():
 def test_score_levels_follow_spec():
     resolved = load_packs(["core"])
     assert len(resolved.elements["hook"]["hook_specificity"].criteria) == 4
-    # Spec 4.3 lists 5 levels; review added "pays money" as the top level.
-    assert len(resolved.elements["offer"]["commitment_level"].criteria) == 6
+    levels = resolved.elements["offer"]["commitment_level"].criteria
+    assert len(levels) == 5
+    assert "buys" in levels[4] and "account" in levels[2]
+
+
+def test_tie_break_orders_and_free_offer_follow_review():
+    resolved = load_packs(["core"])
+    hook = resolved.elements["hook"]["hook_type"].instructions
+    assert ("question (phrased as a question) > stat_led (starts with a number) > direct_offer > news_launch > "
+            "social_proof > contrarian > curiosity > pain/outcome") in hook
+    proof = resolved.elements["body"]["proof_in_copy"].instructions
+    assert proof.index("customer (") < proof.index("metric (") < proof.index("> comparison > assertion > none")
+    free = resolved.elements["offer"]["offer_is_free"].instructions
+    assert "Yes for 'Free guide'" in free and "no for 'Book a demo'" in free
 
 
 def test_every_option_has_a_definition_and_an_example():
