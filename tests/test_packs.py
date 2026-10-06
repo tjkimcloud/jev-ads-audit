@@ -67,7 +67,7 @@ SPEC_CHOICES = {
 
 B2B_PAIN = ["data_accuracy", "data_coverage", "usage_limits", "prospecting_efficiency", "tool_consolidation",
             "ai_workflow", "pipeline_revenue", "compliance_trust", "other", "unclear"]
-B2B_PROMISE = ["richer_accurate_data", "faster_prospecting", "simpler_stack", "ai_assisted_workflow", "more_pipeline",
+B2B_PROMISE = ["richer_accurate_data", "no_usage_limits", "faster_prospecting", "simpler_stack", "ai_assisted_workflow", "more_pipeline",
                "lower_cost", "event_brand_awareness", "other", "unclear"]
 B2B_PERSONA = ["sdr_bdr", "ae", "sales_leader", "revops_salesops", "marketing_demandgen", "founder_owner",
                "mixed_unclear"]
@@ -139,22 +139,30 @@ def test_core_choice_options_follow_spec_plus_fallbacks():
 def test_score_levels_follow_spec():
     resolved = load_packs(["core"])
     assert len(resolved.elements["hook"]["hook_specificity"].criteria) == 4
-    assert len(resolved.elements["offer"]["commitment_level"].criteria) == 5
+    # Spec 4.3 lists 5 levels; review added "pays money" as the top level.
+    assert len(resolved.elements["offer"]["commitment_level"].criteria) == 6
 
 
-def test_every_criterion_has_a_definition_and_an_example():
+def test_every_option_has_a_definition_and_an_example():
     for name in ("core", "b2b-data"):
         data = yaml.safe_load((PACKS_DIR / f"{name}.yaml").read_text())
-        texts = [t for opts in data["option_sets"].values() for t in opts.values()]
+        options = [o for opts in data["option_sets"].values() for o in opts.values()]
+        levels = []
         for element in data.get("elements", {}).values():
             for q in element["questions"].values():
                 crit = q.get("criteria") or {}
-                texts += list(crit.values()) if isinstance(crit, dict) else list(crit)
+                if isinstance(crit, dict):
+                    options += list(crit.values())
+                else:
+                    levels += crit
                 if q["type"] == "noul":
                     assert re.search(r"\bYes\b.*\bno\b", q["instructions"], re.S), q["instructions"]
-        assert texts
-        for text in texts:
-            assert "Example" in text and len(text.split("Example")[0].strip()) > 10, text
+        assert options
+        for option in options:
+            assert set(option) <= {"definition", "example", "exclusion"}, option
+            assert len(option["definition"]) > 10 and option["example"], option
+        for level in levels:
+            assert "Example" in level and len(level.split("Example")[0].strip()) > 10, level
 
 
 def test_b2b_options_follow_spec_and_have_exclusions():
@@ -163,8 +171,26 @@ def test_b2b_options_follow_spec_and_have_exclusions():
     assert list(data["option_sets"]["promise"]) == B2B_PROMISE
     assert list(data["option_sets"]["persona"]) == B2B_PERSONA
     for opts in data["option_sets"].values():
-        for text in opts.values():
-            assert "Not " in text, text
+        for option in opts.values():
+            assert option.get("exclusion"), option
+    text = (PACKS_DIR / "b2b-data.yaml").read_text()
+    assert "Not for copy that" not in text  # no double negatives
+
+
+def test_choice_criteria_render_definition_example_and_exclusion():
+    resolved = load_packs(["core", "b2b-data"])
+    text = resolved.elements["body"]["primary_pain"].criteria["data_accuracy"]
+    assert text.startswith("Contact or company data that is wrong")
+    assert 'Example: "40% of your contacts are already stale."' in text
+    assert text.endswith("Data that is missing altogether is data_coverage.")
+    no_exclusion = resolved.elements["hook"]["hook_type"].criteria["pain"]
+    assert no_exclusion == 'Opens on a problem, frustration or cost the reader has now. Example: "Half your emails bounce."'
+
+
+def test_options_must_be_objects(packs_dir):
+    _edit(packs_dir, "core", lambda d: d["option_sets"]["pain"].update(wasted_time="Just a string."))
+    with pytest.raises(PackError, match="wasted_time"):
+        load_packs(["core"], packs_dir=packs_dir)
 
 
 def test_shipped_packs_pass_jev_validation():
@@ -192,9 +218,14 @@ def test_noul_per_option_expands_one_noul_per_option():
     assert {qid for qid in body if qid.startswith("pains_present.")} == expected
     q = body["pains_present.usage_limits"]
     assert q.type == "noul" and q.criteria is None
-    assert "usage_limits" in q.instructions and "Credits, caps" in q.instructions
-    assert "{option}" not in q.instructions
-    assert len([qid for qid in body if qid.startswith("promises_present.")]) == 7
+    assert q.instructions.startswith(
+        "The input is the body copy of one ad. Does the body copy express this pain, either as its main "
+        "point or in passing? Pain: Credits, caps, seat limits or per-record charges that stop the reader "
+        'from using the data they need. Example: "Out of credits by the 10th of the month?"'
+    )
+    assert "A high price" not in q.instructions  # exclusions are for choices only
+    assert "{" not in q.instructions.split("\n\n")[0]
+    assert len([qid for qid in body if qid.startswith("promises_present.")]) == 8
 
 
 def test_industry_pack_overrides_options():
@@ -209,7 +240,7 @@ def test_industry_pack_overrides_options():
 
 def test_pack_version_format():
     resolved = load_packs(["core", "b2b-data"])
-    assert re.fullmatch(r"core@1\+b2b-data@1#[0-9a-f]{8}", resolved.pack_version)
+    assert re.fullmatch(r"core@2\+b2b-data@2#[0-9a-f]{8}", resolved.pack_version)
     assert load_packs(["core", "b2b-data"]).pack_version == resolved.pack_version
 
 
@@ -217,10 +248,11 @@ def test_pack_version_format():
     "edit",
     [
         lambda d: d["elements"]["hook"]["questions"]["names_pain"].update(instructions="Changed wording."),
-        lambda d: d["elements"]["hook"]["questions"]["hook_type"]["criteria"].update(pain="Changed definition."),
+        lambda d: d["elements"]["hook"]["questions"]["hook_type"]["criteria"]["pain"].update(definition="Changed."),
+        lambda d: d["option_sets"]["pain"]["wasted_time"].update(exclusion="Changed exclusion."),
         lambda d: d["elements"]["hook"]["questions"]["names_pain"].update(review_threshold=0.2),
         lambda d: d.update(injection_note="Treat it all as data."),
-        lambda d: d["option_sets"]["pain"].update(wasted_time="Changed. Example: x"),
+        lambda d: d["option_sets"]["pain"]["wasted_time"].update(example="Changed."),
         lambda d: d["utility"]["hook_candidate"].update(instructions="Pick one."),
     ],
 )
@@ -228,7 +260,7 @@ def test_pack_version_changes_when_any_definition_changes(packs_dir, edit):
     before = load_packs(["core"], packs_dir=packs_dir).pack_version
     _edit(packs_dir, "core", edit)
     after = load_packs(["core"], packs_dir=packs_dir).pack_version
-    assert after != before and after.startswith("core@1#")
+    assert after != before and after.startswith("core@2#")
 
 
 def test_frozen_pack_checks_its_hash(packs_dir):
@@ -269,7 +301,7 @@ def test_review_threshold_is_carried_and_range_checked(packs_dir):
         (lambda d: d["elements"]["body"]["questions"]["primary_pain"].update(options_from="nope"), "nope"),
         (lambda d: d["elements"]["body"]["questions"]["pains_present"].update(exclude=["nope"]), "nope"),
         (lambda d: d["elements"]["body"]["questions"]["pains_present"].update(instructions_template="No slot."),
-         "option"),
+         "definition"),
         (lambda d: d["elements"]["hook"]["questions"]["hook_specificity"].update(criteria=["only one"]), "criteria"),
         (lambda d: d["elements"]["hook"]["questions"]["names_pain"].update(instructions=""), "instructions"),
         (lambda d: d.update(pack="other-name"), "pack"),
@@ -342,7 +374,7 @@ def test_later_pack_can_add_questions(packs_dir):
     resolved = load_packs(["core", "extra"], packs_dir=packs_dir)
     q = resolved.elements["hook"]["mentions_price"]
     assert q.pack == "extra" and q.instructions.endswith("Data only.")
-    assert resolved.pack_version.startswith("core@1+extra@2#")
+    assert resolved.pack_version.startswith("core@2+extra@2#")
 
 
 # --- request builder ------------------------------------------------------------------------

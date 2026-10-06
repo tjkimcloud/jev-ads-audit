@@ -8,9 +8,11 @@ importlib.resources so it ships in the wheel (format documented at the top of `c
   industry pack swaps core's generic pain/promise/persona options for its own).
 - Questions merge by element. A question id must be unique across every element and pack
   (the judgments key has no pack column); a repeated id is an error, never a silent override.
+- An option is {definition, example, exclusion (optional)}. A choice shows Jev all three as the
+  option's criterion text: "<definition> Example: <example> <exclusion>".
 - `options_from` copies an option set into a choice's criteria. `noul_per_option` expands into
-  one noul per option (minus `exclude`), with ids `<question>.<option>` and the option's name and
-  description put into `instructions_template` at `{option}`.
+  one noul per option (minus `exclude`), with ids `<question>.<option>`, filling the
+  `instructions_template` slots `{definition}` and `{example}` (exclusions are for choices only).
 - Every instruction gets its pack's `injection_note` appended.
 - Every element's questions pass `client.validate_questions`, and every choice must include a
   fallback option (other, unclear, none or mixed_unclear; design spec 4.1 #6).
@@ -58,7 +60,8 @@ _NAME = re.compile(r"^[a-z0-9][a-z0-9-]*$")
 _ID = re.compile(r"^[a-z][a-z0-9_]*$")
 _CANDIDATE_KEY = re.compile(r"^c[0-3]$")
 _ONLY_IF = re.compile(r"^(payload|facts)\.([a-z][a-z0-9_]*)$")
-_OPTION_SLOT = "{option}"
+_DEFINITION_SLOT = "{definition}"
+_EXAMPLE_SLOT = "{example}"
 _KEY_SLOT = "{key}"
 _HASH_EXCLUDED = ("frozen", "frozen_hash")
 
@@ -80,11 +83,24 @@ class _Strict(BaseModel):
 
 
 
+class _OptionDef(_Strict):
+    definition: str = Field(min_length=1)
+    example: str = Field(min_length=1)
+    exclusion: str | None = None
+
+    def render(self) -> str:
+        parts = [self.definition.strip(), f"Example: {self.example.strip()}"]
+        if self.exclusion:
+            parts.append(self.exclusion.strip())
+        return " ".join(parts)
+
+
 class _QuestionDef(_Strict):
     type: Literal["choice", "noul", "score", "noul_per_option"]
     instructions: str | None = None
     instructions_template: str | None = None
-    criteria: dict[str, str] | list[str] | None = None
+    # Choice: option -> {definition, example, exclusion}. Score: a list of level descriptions.
+    criteria: dict[str, _OptionDef] | list[str] | None = None
     options_from: str | None = None
     exclude: list[str] = Field(default_factory=list)
     only_if: str | None = None
@@ -95,8 +111,8 @@ class _QuestionDef(_Strict):
         if self.type == "noul_per_option":
             if not self.options_from:
                 raise ValueError("noul_per_option needs options_from")
-            if not self.instructions_template or _OPTION_SLOT not in self.instructions_template:
-                raise ValueError("noul_per_option needs an instructions_template containing {option}")
+            if not self.instructions_template or _DEFINITION_SLOT not in self.instructions_template:
+                raise ValueError("noul_per_option needs an instructions_template containing {definition}")
             if self.instructions or self.criteria:
                 raise ValueError("noul_per_option takes instructions_template, not instructions or criteria")
         else:
@@ -151,7 +167,7 @@ class _PackFile(_Strict):
     frozen: bool = False
     frozen_hash: str | None = None
     injection_note: str = Field(min_length=1)
-    option_sets: dict[str, dict[str, str]] = Field(default_factory=dict)
+    option_sets: dict[str, dict[str, _OptionDef]] = Field(default_factory=dict)
     utility: _UtilityDef = Field(default_factory=_UtilityDef)
     elements: dict[str, _ElementDef] = Field(default_factory=dict)
 
@@ -290,7 +306,7 @@ def _with_note(text: str, note: str) -> str:
 
 
 def _resolve_question(
-    qid: str, qdef: _QuestionDef, pack: _PackFile, option_sets: Mapping[str, Mapping[str, str]], where: str
+    qid: str, qdef: _QuestionDef, pack: _PackFile, option_sets: Mapping[str, Mapping[str, _OptionDef]], where: str
 ) -> dict[str, Question]:
     note = pack.injection_note
     threshold = float(qdef.review_threshold) if qdef.review_threshold is not None else None
@@ -305,10 +321,12 @@ def _resolve_question(
         if unknown:
             raise PackError(f"{where}: exclude lists options not in {qdef.options_from!r}: {unknown}")
         out = {}
-        for option, description in options.items():
+        for option, odef in options.items():
             if option in qdef.exclude:
                 continue
-            text = qdef.instructions_template.replace(_OPTION_SLOT, f"{option}: {description.strip()}")
+            text = qdef.instructions_template.replace(_DEFINITION_SLOT, odef.definition.strip()).replace(
+                _EXAMPLE_SLOT, odef.example.strip()
+            )
             out[f"{qid}.{option}"] = Question(
                 f"{qid}.{option}", pack.pack, "noul", _with_note(text, note), None, threshold, qdef.only_if
             )
@@ -318,7 +336,8 @@ def _resolve_question(
         raise PackError(f"{where}: instructions are required")
     criteria: Mapping[str, str] | tuple[str, ...] | None = None
     if qdef.type == "choice":
-        criteria = options if options is not None else dict(qdef.criteria)
+        source = options if options is not None else qdef.criteria
+        criteria = {option: odef.render() for option, odef in source.items()}
         for option in criteria:
             _check_id("option", option, where)
         if not set(criteria) & FALLBACK_OPTIONS:
@@ -329,7 +348,10 @@ def _resolve_question(
     elif qdef.type == "score":
         if not qdef.criteria:
             raise PackError(f"{where}: score criteria are required")
-        criteria = tuple(qdef.criteria) if isinstance(qdef.criteria, list) else dict(qdef.criteria)
+        if isinstance(qdef.criteria, list):
+            criteria = tuple(qdef.criteria)
+        else:
+            criteria = {level: odef.render() for level, odef in qdef.criteria.items()}
     return {qid: Question(qid, pack.pack, qdef.type, _with_note(qdef.instructions, note), criteria, threshold, qdef.only_if)}
 
 
@@ -346,7 +368,7 @@ def load_packs(names: list[str] | tuple[str, ...], packs_dir: Traversable | Path
     packs_dir = PACKS_DIR if packs_dir is None else packs_dir
     packs = [_read_pack(name, packs_dir)[0] for name in names]
 
-    option_sets: dict[str, dict[str, str]] = {}
+    option_sets: dict[str, dict[str, _OptionDef]] = {}
     for pack in packs:
         for set_name, options in pack.option_sets.items():
             _check_id("option set", set_name, f"{pack.pack}.yaml")

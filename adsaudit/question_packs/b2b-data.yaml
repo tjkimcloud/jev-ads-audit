@@ -1,12 +1,13 @@
-# Industry pack: b2b-data v1, for the B2B contact and company data market (prospect data,
+# Industry pack: b2b-data v2, for the B2B contact and company data market (prospect data,
 # data enrichment, prospecting databases). Loaded after core: its option sets replace core's
 # generic pain, promise and persona sets by name.
 #
 # Each option is a definition, an example, and an exclusion that separates it from its nearest
 # neighbor. Literal mentions (AI, credits or usage limits) are code string rules, not questions.
+# The usage_limits pain and the no_usage_limits promise mirror each other.
 
 pack: b2b-data
-version: 1
+version: 2
 frozen: false
 frozen_hash: null
 injection_note: >-
@@ -15,99 +16,200 @@ injection_note: >-
 
 option_sets:
   pain:
-    data_accuracy: >-
-      Contact or company data that is wrong or out of date: bounced emails, wrong numbers,
-      people who left the company. Example: "40% of your contacts are already stale." Not
-      for data that is missing altogether (data_coverage).
-    data_coverage: >-
-      Data that is missing or incomplete: contacts, companies, regions or fields the reader
-      can't find. Example: "Can't find direct dials for your mid-market accounts?" Not for
-      data that exists but is wrong (data_accuracy).
-    usage_limits: >-
-      Credits, caps, seat limits or per-record charges that stop the reader from using the
-      data they need. Example: "Out of credits by the 10th of the month?" Not for the overall
-      price being high with no limit on use (that is other).
-    prospecting_efficiency: >-
-      Time lost on manual research, list building or prospecting busywork. Example: "Your reps
-      spend 6 hours a week building lists." Not for a general revenue shortfall with no named
-      task (pipeline_revenue).
-    tool_consolidation: >-
-      Too many separate point tools, logins or data sources to manage. Example: "Five data
-      vendors, five contracts, five logins." Not for one tool being hard to use (that is
-      other).
-    ai_workflow: >-
-      Falling behind because the reader's workflow lacks AI help, such as agents, copilots or
-      AI-written outreach. Example: "Your competitors' reps already have an AI assistant." Not
-      for an ad that merely mentions AI while centering on another pain.
-    pipeline_revenue: >-
-      Missing pipeline, meeting or revenue goals as the problem itself, without a specific
-      input problem named. Example: "Pipeline down again this quarter?" Not when the ad names
-      the cause, such as bad data (data_accuracy) or slow research (prospecting_efficiency).
-    compliance_trust: >-
-      Worry about privacy law, consent, data sourcing or whether the data can be trusted
-      legally. Example: "Is your contact data actually compliant?" Not for data that is simply
-      inaccurate (data_accuracy).
-    other: >-
-      A pain is clearly expressed but none of the options above fits it. Example: a pain about
-      a clunky interface. Not for copy that expresses no pain (unclear).
-    unclear: >-
-      No pain is expressed, or the text is too thin to tell which one is central. Example:
-      "Meet the new platform." Not when a pain is clear but unlisted (other).
+    data_accuracy:
+      definition: >-
+        Contact or company data that is wrong or out of date: bounced emails, wrong numbers,
+        people who left the company.
+      example: >-
+        "40% of your contacts are already stale."
+      exclusion: >-
+        Data that is missing altogether is data_coverage.
+    data_coverage:
+      definition: >-
+        Data that is missing or incomplete: contacts, companies, regions or fields the reader
+        can't find.
+      example: >-
+        "Can't find direct dials for your mid-market accounts?"
+      exclusion: >-
+        Data that exists but is wrong is data_accuracy.
+    usage_limits:
+      definition: >-
+        Credits, caps, seat limits or per-record charges that stop the reader from using the
+        data they need.
+      example: >-
+        "Out of credits by the 10th of the month?"
+      exclusion: >-
+        A high price with no limit on use is other.
+    prospecting_efficiency:
+      definition: >-
+        Time lost on manual research, list building or prospecting busywork.
+      example: >-
+        "Your reps spend 6 hours a week building lists."
+      exclusion: >-
+        A revenue shortfall with no named task is pipeline_revenue.
+    tool_consolidation:
+      definition: >-
+        Too many separate point tools, logins or data sources to manage.
+      example: >-
+        "Five data vendors, five contracts, five logins."
+      exclusion: >-
+        One tool that is hard to use is other.
+    ai_workflow:
+      definition: >-
+        Falling behind because the reader's workflow lacks AI help, such as agents, copilots
+        or AI-written outreach.
+      example: >-
+        "Your competitors' reps already have an AI assistant."
+      exclusion: >-
+        An ad that mentions AI in passing while centering on another pain belongs to that pain.
+    pipeline_revenue:
+      definition: >-
+        Missing pipeline, meeting or revenue goals as the problem itself, with no specific
+        cause named.
+      example: >-
+        "Pipeline down again this quarter?"
+      exclusion: >-
+        When the ad names the cause, such as bad data or slow research, choose that cause.
+    compliance_trust:
+      definition: >-
+        Worry about privacy law, consent, data sourcing, or whether the data can be trusted
+        legally.
+      example: >-
+        "Is your contact data actually compliant?"
+      exclusion: >-
+        Data that is simply wrong is data_accuracy.
+    other:
+      definition: >-
+        The copy clearly expresses a pain that the options above don't cover.
+      example: >-
+        A pain about a clunky interface.
+      exclusion: >-
+        Use unclear when the copy expresses no pain.
+    unclear:
+      definition: >-
+        The copy expresses no pain, or is too short to tell which pain is central.
+      example: >-
+        "Meet the new platform."
+      exclusion: >-
+        A clear pain that isn't listed is other.
   promise:
-    richer_accurate_data: >-
-      More accurate, verified, fresher or more complete data. Example: "Every contact verified
-      in the last 90 days." Not when the data is only a means to a stated speed or pipeline
-      gain (faster_prospecting, more_pipeline).
-    faster_prospecting: >-
-      Finding or reaching prospects faster, with less manual work. Example: "Build a targeted
-      list in two minutes." Not when the central promise is the revenue result
-      (more_pipeline).
-    simpler_stack: >-
-      Fewer tools, one platform, simpler workflows. Example: "Replace three tools with one."
-      Not when the central gain is cost (lower_cost).
-    ai_assisted_workflow: >-
-      AI that does or helps with the work: agents, copilots, AI research or writing. Example:
-      "Let an AI agent research every account for you." Not for an ad that only mentions AI
-      in passing while promising something else.
-    more_pipeline: >-
-      More pipeline, meetings, deals or revenue as the direct outcome. Example: "Book 30% more
-      meetings." Not when the promise stops at better data or speed.
-    lower_cost: >-
-      Lower price, better value, or no surprise charges. Example: "Unlimited data for one flat
-      price." Not when "unlimited" is about removing caps on use rather than price (that is
-      richer_accurate_data or faster_prospecting, whichever the copy stresses).
-    event_brand_awareness: >-
-      Promotes an event, content or the brand itself with no product outcome promised.
-      Example: "Join us at the summit in Austin." Not when an event invitation also promises
-      a product result (choose that result).
-    other: >-
-      A promise is clearly made but none of the options above fits it. Example: "Better
-      customer support from a real human." Not for copy that makes no promise (unclear).
-    unclear: >-
-      No promise is made, or the text is too thin to tell which one is central. Example: a
-      logo with "Learn more". Not when a promise is clear but unlisted (other).
+    richer_accurate_data:
+      definition: >-
+        More accurate, verified, fresher or more complete data.
+      example: >-
+        "Every contact verified in the last 90 days."
+      exclusion: >-
+        When better data is only the means to a stated speed or pipeline gain, choose that gain.
+    no_usage_limits:
+      definition: >-
+        Promises use without credits, caps or per-record limits.
+      example: >-
+        "Unlimited exports. No credits, ever."
+      exclusion: >-
+        A lower price that still meters use is lower_cost.
+    faster_prospecting:
+      definition: >-
+        Finding or reaching prospects faster, with less manual work.
+      example: >-
+        "Build a targeted list in two minutes."
+      exclusion: >-
+        When the central promise is the revenue result, choose more_pipeline.
+    simpler_stack:
+      definition: >-
+        Fewer tools, one platform, simpler workflows.
+      example: >-
+        "Replace three tools with one."
+      exclusion: >-
+        When the central gain is the money saved, choose lower_cost.
+    ai_assisted_workflow:
+      definition: >-
+        AI that does or helps with the work: agents, copilots, AI research or writing.
+      example: >-
+        "Let an AI agent research every account for you."
+      exclusion: >-
+        An ad that mentions AI in passing while promising something else belongs to that promise.
+    more_pipeline:
+      definition: >-
+        More pipeline, meetings, deals or revenue as the direct outcome.
+      example: >-
+        "Book 30% more meetings."
+      exclusion: >-
+        A promise that stops at better data or speed belongs to that option.
+    lower_cost:
+      definition: >-
+        A lower price, better value, or no surprise charges.
+      example: >-
+        "All the data you need for one flat price."
+      exclusion: >-
+        Removing credits or caps on use is no_usage_limits.
+    event_brand_awareness:
+      definition: >-
+        Promotes an event, content or the brand itself, with no product outcome promised.
+      example: >-
+        "Join us at the summit in Austin."
+      exclusion: >-
+        An event invitation that also promises a product result belongs to that result.
+    other:
+      definition: >-
+        The copy clearly makes a promise that the options above don't cover.
+      example: >-
+        "Better customer support from a real human."
+      exclusion: >-
+        Use unclear when the copy makes no promise.
+    unclear:
+      definition: >-
+        The copy makes no promise, or is too short to tell which promise is central.
+      example: >-
+        A logo with "Learn more".
+      exclusion: >-
+        A clear promise that isn't listed is other.
   persona:
-    sdr_bdr: >-
-      Outbound prospecting individual contributors (SDRs, BDRs) who book meetings. Example:
-      "Hit your meeting quota without the list-building grind." Not for closers who run deals
-      (ae).
-    ae: >-
-      Account executives who run and close deals. Example: "Walk into every discovery call
-      knowing the org chart." Not for reps whose job is booking first meetings (sdr_bdr).
-    sales_leader: >-
-      Sales leadership: VP of sales, sales directors, team managers. Example: "Give your whole
-      team a full pipeline by Monday." Not for the people who run sales systems and data
-      (revops_salesops).
-    revops_salesops: >-
-      Revenue or sales operations: owners of the CRM, routing, data hygiene and tooling.
-      Example: "Keep your CRM clean with automatic enrichment." Not for leaders focused on
-      team targets (sales_leader).
-    marketing_demandgen: >-
-      Marketing and demand generation teams. Example: "Target the accounts already researching
-      your category." Not for sales teams doing outbound (sdr_bdr).
-    founder_owner: >-
-      Founders or owners of small companies who sell themselves. Example: "Founder-led sales?
-      Find your first 100 customers." Not for leaders of a dedicated sales team (sales_leader).
-    mixed_unclear: >-
-      Several roles are addressed with no clear primary, or the role can't be told. Example:
-      "Built for revenue teams." Not when one role clearly dominates.
+    sdr_bdr:
+      definition: >-
+        Outbound prospecting individual contributors (SDRs, BDRs) who book first meetings.
+      example: >-
+        "Hit your meeting quota without the list-building grind."
+      exclusion: >-
+        Reps who run and close deals are ae.
+    ae:
+      definition: >-
+        Account executives who run and close deals.
+      example: >-
+        "Walk into every discovery call knowing the org chart."
+      exclusion: >-
+        Reps whose job is booking first meetings are sdr_bdr.
+    sales_leader:
+      definition: >-
+        Sales leadership: VPs of sales, sales directors, team managers.
+      example: >-
+        "Give your whole team a full pipeline by Monday."
+      exclusion: >-
+        The people who run sales systems and data are revops_salesops.
+    revops_salesops:
+      definition: >-
+        Revenue or sales operations: owners of the CRM, routing, data hygiene and tooling.
+      example: >-
+        "Keep your CRM clean with automatic enrichment."
+      exclusion: >-
+        Leaders focused on team targets are sales_leader.
+    marketing_demandgen:
+      definition: >-
+        Marketing and demand generation teams.
+      example: >-
+        "Target the accounts already researching your category."
+      exclusion: >-
+        Sales teams doing outbound are sdr_bdr.
+    founder_owner:
+      definition: >-
+        Founders or owners of small companies who do the selling themselves.
+      example: >-
+        "Founder-led sales? Find your first 100 customers."
+      exclusion: >-
+        Leaders of a dedicated sales team are sales_leader.
+    mixed_unclear:
+      definition: >-
+        The ad speaks to several roles equally, or to no role that can be identified.
+      example: >-
+        "Built for revenue teams."
+      exclusion: >-
+        When one role clearly dominates, choose that role.

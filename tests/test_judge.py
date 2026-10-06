@@ -1,4 +1,3 @@
-import functools
 import hashlib
 import json
 import math
@@ -21,7 +20,7 @@ from adsaudit.ops.manifest import start_run
 from adsaudit.ops.prices import PRICES
 from adsaudit.packs import PACKS_DIR, build_requests, load_packs
 from adsaudit.stages import judge as judge_mod
-from adsaudit.stages.judge import TokenBucket, estimate_tokens, judge
+from adsaudit.stages.judge import TOKEN_FIT, TokenBucket, estimate_tokens, judge, reservation_tokens
 
 ACME = Path(__file__).resolve().parent.parent / "examples" / "acme"
 POST = "adsaudit.judge.client.requests.post"
@@ -41,8 +40,8 @@ def _no_network(monkeypatch):
 def _fake_key_and_no_backoff(monkeypatch):
     monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
     monkeypatch.setenv("TYPESAFE_API_KEY", "test-fake-key-not-real")
-    # Retries back off with real sleeps; skip them.
-    monkeypatch.setattr(judge_mod, "cached_call", functools.partial(client.cached_call, sleep=lambda s: None))
+    # Retries back off with real sleeps; skip them (the backoff wait still honours the stop flag).
+    monkeypatch.setattr(judge_mod, "BACKOFF_SCALE", 0.0)
 
 
 # --- helpers ----------------------------------------------------------------------------------
@@ -70,19 +69,28 @@ def _payloads(i: int) -> dict:
 SKIPPED = {"visual": "no_vision_description", "page": "no_landing_page_fetched", "match": "no_landing_page_fetched"}
 
 
+SEEN_AT = "2026-10-01T00:00:00+00:00"
+
+
 def _add_unit(conn, i: int, *, candidates=None, payloads=None) -> str:
+    """One creative unit whose variant is current (same observation as its ad), plus its elements."""
     record_id = f"linkedin:9000{i:03d}"
     unit_id = f"{record_id}#v0"
+    run = conn.execute("SELECT run_id FROM runs ORDER BY run_id LIMIT 1").fetchone()[0]
     conn.execute(
         "INSERT OR IGNORE INTO advertisers (brand, platform, platform_id, kind, verified) "
         "VALUES ('Globex Leads', 'linkedin', 'globex-leads', 'page', 1)"
     )
     conn.execute(
-        "INSERT INTO ads (record_id, platform, brand, advertiser_platform_id, format, is_subject_brand) "
-        "VALUES (?, 'linkedin', 'Globex Leads', 'globex-leads', 'image', 0)",
-        (record_id,),
+        "INSERT INTO ads (record_id, platform, brand, advertiser_platform_id, format, is_subject_brand, "
+        "last_observed_run, last_collected_at) VALUES (?, 'linkedin', 'Globex Leads', 'globex-leads', 'image', 0, ?, ?)",
+        (record_id, run, SEEN_AT),
     )
-    conn.execute("INSERT INTO variants (variant_id, record_id, version_index) VALUES (?, ?, 0)", (unit_id, record_id))
+    conn.execute(
+        "INSERT INTO variants (variant_id, record_id, version_index, last_observed_run, last_collected_at) "
+        "VALUES (?, ?, 0, ?, ?)",
+        (unit_id, record_id, run, SEEN_AT),
+    )
     for element, payload in (payloads or _payloads(i)).items():
         cand = candidates if element == "hook" else None
         _put_element(conn, unit_id, element, payload, cand)
@@ -110,7 +118,7 @@ class FakeJev:
 
     def __init__(self, latency=0.0, tokens=None, fail=None):
         self.latency = latency
-        self.tokens = tokens  # None: tokens = estimate_tokens of the body (so commits equal reservations)
+        self.tokens = tokens  # None: tokens = the reservation for the body (so commits equal reservations)
         self.fail = fail  # callable(body) -> response or None
         self.bodies = []
         self.lock = threading.Lock()
@@ -140,7 +148,7 @@ class FakeJev:
                 time.sleep(self.latency)
             if self.fail and (resp := self.fail(body)) is not None:
                 return resp
-            tokens = self.tokens if self.tokens is not None else estimate_tokens(body["state"], body["questions"])
+            tokens = self.tokens if self.tokens is not None else reservation_tokens(body["state"], body["questions"])
             answers = {qid: self.answer(qid, q) for qid, q in body["questions"].items()}
             return _resp(200, {"model": "jev-1.13.0", "answers": answers, "usage": {"input_tokens": tokens}})
         finally:
@@ -216,7 +224,8 @@ def test_judges_every_pending_element(env, resolved):
     assert json.loads(noul["probabilities"]) == pytest.approx({"yes": 0.8, "no": 0.2})
     assert noul["confidence"] == pytest.approx(0.8)
     score = conn.execute("SELECT * FROM judgments WHERE question_id = 'hook_specificity' LIMIT 1").fetchone()
-    assert json.loads(score["answer"])["score"] == 1.5 and set(json.loads(score["probabilities"])) == {"0", "1", "2", "3"}
+    assert json.loads(score["answer"]) == {"type": "score", "score": 1.5, "confidence": 0.7}  # no legend
+    assert set(json.loads(score["probabilities"])) == {"0", "1", "2", "3"}
 
 
 def test_cost_is_split_across_questions_and_matches_the_ledger(env, resolved):
@@ -443,6 +452,146 @@ def test_facts_select_questions_but_are_never_sent(env, resolved):
     assert sent["state"] == visual and "video_style" in sent["questions"]
 
 
+def test_only_current_variants_are_judged(env, resolved):
+    ws, root, conn, run_id = env
+    current = _add_unit(conn, 0)
+    old = _add_unit(conn, 1)
+    # A newer observation of the ad no longer shows variant v0: it stops being current.
+    conn.execute("UPDATE ads SET last_collected_at = '2026-10-02T00:00:00+00:00' WHERE record_id = ?", (old.split("#")[0],))
+    fake = FakeJev()
+    with patch(POST, side_effect=fake):
+        report = _judge(env, resolved)
+    assert report.units == 1 and report.calls == 5
+    assert {r[0] for r in conn.execute("SELECT DISTINCT unit_id FROM judgments")} == {current}
+
+
+def _cached_setup(env, resolved, n):
+    ws, root, conn, run_id = env
+    for i in range(n):
+        _add_unit(conn, i)
+    with patch(POST, side_effect=FakeJev()):
+        _judge(env, resolved, concurrency=8)
+    conn.execute("DELETE FROM judgments")
+    return start_run(conn, ws.name, "competitor", {"stages": ["judge"]})
+
+
+def test_cached_requests_skip_the_pool_the_limiter_and_the_guard(env, resolved, monkeypatch):
+    monkeypatch.setattr(judge_mod, "RATE_PER_SECOND", 10_000)  # fast setup; the rerun must not need it
+    run2 = _cached_setup(env, resolved, 40)  # 200 requests
+    monkeypatch.setattr(judge_mod, "RATE_PER_SECOND", 1)  # one call per second: a cache hit must never wait
+    reserved = []
+    real_reserve = judge_mod.SpendGuard.reserve
+    monkeypatch.setattr(judge_mod.SpendGuard, "reserve", lambda self, *a, **k: reserved.append(a) or real_reserve(self, *a, **k))
+    started = time.monotonic()
+    with patch(POST) as post:
+        report = _judge(env, resolved, run_id=run2)
+    elapsed = time.monotonic() - started
+    post.assert_not_called()
+    assert report.cache_hits == 200 and report.calls == 0 and reserved == []
+    assert elapsed < 1.0, elapsed
+    assert _count(env[2], "SELECT COUNT(*) FROM costs WHERE run_id = ?", run2) == 0
+
+
+def test_zero_jev_cap_does_not_block_a_fully_cached_rerun(env, resolved):
+    ws = env[0]
+    run2 = _cached_setup(env, resolved, 2)
+    with patch(POST) as post:
+        report = _judge(env, resolved, run_id=run2, ws=_with_cap(ws, 0.0))
+    post.assert_not_called()
+    assert report.stopped is None and report.cache_hits == 10 and report.judgments > 0
+
+
+def test_fatal_error_cuts_short_retries_in_progress(env, resolved, monkeypatch):
+    monkeypatch.setattr(judge_mod, "BACKOFF_SCALE", 1.0)  # real backoff: 1 + 2 + 4 s if not cut short
+    ws, root, conn, run_id = env
+    for i in range(2):
+        _add_unit(conn, i)
+    calls = []
+
+    def fail(body):
+        calls.append(1)
+        if body["state"] == _payloads(0)["offer"]:
+            return _resp(401, {"detail": "bad key"})
+        return _resp(503, {"detail": "busy"})  # everything else retries with backoff
+
+    fake = FakeJev(latency=0.05, fail=fail)
+    started = time.monotonic()
+    with patch(POST, side_effect=fake), pytest.raises(UserError, match="401"):
+        _judge(env, resolved, concurrency=4)
+    assert time.monotonic() - started < 2.0
+    assert _count(conn, "SELECT COUNT(*) FROM costs WHERE unit = 'reserved'") == 0
+
+
+def test_a_failure_while_storing_settles_the_reservation(env, resolved, monkeypatch):
+    ws, root, conn, run_id = env
+    _add_unit(conn, 0)
+    real = judge_mod._parse_answer
+
+    def boom(qtype, answer):
+        if answer.get("choice") == "data_accuracy":
+            raise RuntimeError("storage bug")
+        return real(qtype, answer)
+
+    monkeypatch.setattr(judge_mod, "_parse_answer", boom)
+    with patch(POST, side_effect=FakeJev()), pytest.raises(RuntimeError, match="storage bug"):
+        _judge(env, resolved, concurrency=1)
+    assert _count(conn, "SELECT COUNT(*) FROM costs WHERE unit = 'reserved'") == 0
+    # The failed request was a paid call: its cost is kept, not released.
+    assert _count(conn, "SELECT COUNT(*) FROM costs WHERE unit = 'input_token'") >= 1
+
+
+def test_interrupt_commits_completed_paid_calls(env, resolved, monkeypatch):
+    ws, root, conn, run_id = env
+    for i in range(3):
+        _add_unit(conn, i)
+    real_wait = judge_mod.wait
+    state = {"n": 0}
+
+    def interrupting_wait(fs, *a, **k):
+        state["n"] += 1
+        if state["n"] == 1:
+            real_wait(fs)  # let the first batch finish, then the user presses Ctrl-C
+            raise KeyboardInterrupt
+        return real_wait(fs, *a, **k)
+
+    monkeypatch.setattr(judge_mod, "wait", interrupting_wait)
+    fake = FakeJev(latency=0.01)
+    with patch(POST, side_effect=fake), pytest.raises(KeyboardInterrupt):
+        _judge(env, resolved, concurrency=4)
+    assert _count(conn, "SELECT COUNT(*) FROM costs WHERE unit = 'reserved'") == 0
+    assert _count(conn, "SELECT COUNT(*) FROM costs WHERE unit = 'input_token'") == len(fake.bodies) > 0
+
+
+def test_invalid_cached_hook_choice_is_asked_again(env, resolved):
+    ws, root, conn, run_id = env
+    candidates = {"c0": "Your list is lying to you.", "c1": "Half your emails bounce."}
+    unit = _add_unit(conn, 0, candidates=candidates)
+
+    class BadChoice(FakeJev):
+        def answer(self, qid, q):
+            a = super().answer(qid, q)
+            if qid == "hook_candidate":
+                a["choice"] = "c3"  # not one of this row's candidates
+            return a
+
+    bad = BadChoice()
+    with patch(POST, side_effect=bad):
+        first = _judge(env, resolved)
+    # A fresh invalid answer: paid for, recorded, nothing stored for the hook.
+    assert first.failed == 1
+    assert _count(conn, "SELECT COUNT(*) FROM judgments WHERE element = 'hook'") == 0
+    f = conn.execute("SELECT * FROM failures").fetchone()
+    assert f["outcome"] == "skipped" and f["record"] == f"{unit}/hook"
+    # The cache now holds that invalid answer. The next run asks Jev again instead of trusting it.
+    good = FakeJev()
+    with patch(POST, side_effect=good):
+        second = _judge(env, resolved)
+    assert [list(b["questions"]) for b in good.bodies][0] == ["hook_candidate"]
+    assert len(good.bodies) == 2 and second.failed == 0
+    picked = conn.execute("SELECT answer FROM judgments WHERE question_id = 'hook_candidate'").fetchone()
+    assert json.loads(picked[0])["choice"] == "c1"
+
+
 def test_concurrency_has_no_duplicate_judgments(env, resolved):
     ws, root, conn, run_id = env
     for i in range(16):
@@ -468,7 +617,7 @@ def test_spend_cap_stops_the_stage(env, resolved):
         _add_unit(conn, i)
     # Room for about a third of the requests (tokens == the reservation estimate in FakeJev).
     rows = conn.execute("SELECT * FROM elements WHERE skipped_reason IS NULL").fetchall()
-    est = [estimate_tokens(r.state, r.jev_questions()) * PRICE for row in rows for r in build_requests(row, resolved)]
+    est = [reservation_tokens(r.state, r.jev_questions()) * PRICE for row in rows for r in build_requests(row, resolved)]
     cap = sum(est) / 3
     fake = FakeJev()
     with patch(POST, side_effect=fake):
@@ -480,6 +629,10 @@ def test_spend_cap_stops_the_stage(env, resolved):
     assert _count(conn, "SELECT COUNT(*) FROM costs WHERE unit = 'reserved'") == 0
     f = conn.execute("SELECT * FROM failures WHERE run_id = ?", (run_id,)).fetchall()
     assert [r["outcome"] for r in f] == ["halted"]
+    # The failure names the request that didn't fit, which is still pending.
+    unit_id, element = f[0]["record"].split("/")
+    assert _count(conn, "SELECT COUNT(*) FROM judgments WHERE unit_id = ? AND element = ?", unit_id, element) == 0
+    assert _count(conn, "SELECT COUNT(*) FROM elements WHERE unit_id = ? AND element = ?", unit_id, element) == 1
     assert conn.execute("SELECT status FROM runs WHERE run_id = ?", (run_id,)).fetchone()[0] == "running"
 
 
@@ -488,7 +641,7 @@ def test_concurrent_workers_never_exceed_the_jev_cap(env, resolved):
     for i in range(10):
         _add_unit(conn, i)
     rows = conn.execute("SELECT * FROM elements WHERE skipped_reason IS NULL").fetchall()
-    est = [estimate_tokens(r.state, r.jev_questions()) * PRICE for row in rows for r in build_requests(row, resolved)]
+    est = [reservation_tokens(r.state, r.jev_questions()) * PRICE for row in rows for r in build_requests(row, resolved)]
     cap = sum(est) / 3  # about a third of the work fits
     capped = _with_cap(ws, cap)
     fake = FakeJev(latency=0.01)  # tokens == reservation, so only the reservations keep spend under the cap
@@ -526,7 +679,8 @@ def test_dry_run_makes_no_calls_and_writes_nothing(env, resolved):
     assert report.est_usd == pytest.approx(report.est_input_tokens * PRICE)
     for table in ("judgments", "costs", "failures"):
         assert _count(conn, f"SELECT COUNT(*) FROM {table}") == 0
-    assert "11 requests" in report.summary()
+    assert report.token_fit == TOKEN_FIT.describe()
+    assert "11 requests" in report.summary() and TOKEN_FIT.describe() in report.summary()
 
 
 def test_limit_counts_units(env, resolved):
@@ -621,11 +775,24 @@ def test_rate_is_below_jev_limit():
     assert judge_mod.RATE_PER_SECOND == 35
 
 
-def test_estimate_tokens_is_conservative():
-    state = {"text": "x" * 300}
-    questions = {"q": {"type": "noul", "instructions": "y" * 600}}
-    body = json.dumps({"model": "jev-1.13.0", "state": state, "questions": questions})
-    assert estimate_tokens(state, questions) >= math.ceil(len(body) / 4)
+def test_token_fit_reproduces_the_live_points():
+    resolved = load_packs(["core", "b2b-data"])
+    # Live 2026-10-03: a 3-question request (~100 chars of state) billed 508 input tokens.
+    three = {"q1": {"type": "noul", "instructions": "x"}, "q2": {"type": "noul", "instructions": "y"},
+             "q3": {"type": "noul", "instructions": "z"}}
+    state3 = {"text": "a" * 89}  # JSON ~100 chars
+    assert estimate_tokens(state3, three) == pytest.approx(508, abs=5)
+    # Live 2026-10-05: the 22-question body request with ~150 chars of state billed 912.
+    body_qs = {qid: q.jev() for qid, q in list(resolved.elements["body"].items())[:22]}
+    state22 = {"text": "b" * 139}  # JSON ~150 chars
+    assert len(body_qs) == 22
+    assert estimate_tokens(state22, body_qs) == pytest.approx(912, abs=5)
+
+
+def test_reservation_is_one_and_a_half_times_the_fit():
+    state, qs = {"text": "hello"}, {"q": {"type": "noul", "instructions": "Is it?"}}
+    assert reservation_tokens(state, qs) == math.ceil(TOKEN_FIT.tokens(state, qs) * 1.5)
+    assert estimate_tokens(state, qs) == math.ceil(TOKEN_FIT.tokens(state, qs))
 
 
 # --- end to end with the real elements stage ---------------------------------------------------
