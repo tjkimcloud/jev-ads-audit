@@ -1,0 +1,54 @@
+{
+  "platform": "google",
+  "library_id": "CR00000000000000000001",
+  "sub_platform": "search",
+  "advertiser": {
+    "name": "Acme Data",
+    "platform_id": "AR00000000000000000001",
+    "kind": "legal_entity"
+  },
+  "library_url": "https://example.invalid/library/google/CR00000000000000000001",
+  "format": "search",
+  "regions": [
+    "UK"
+  ],
+  "first_seen": "2025-10-23",
+  "last_seen": "2026-10-01",
+  "still_active": true,
+  "paid_by": null,
+  "flags": {
+    "thought_leader": false,
+    "partnership": false,
+    "lead_form": false
+  },
+  "variants": [
+    {
+      "body": null,
+      "headline": "Verified B2B Contact Data | No Credit Limits | Try Acme Data Free",
+      "description": "Direct dials and emails re-verified every 30 days. 98% accuracy guaranteed.",
+      "cta_text": null,
+      "display_url": "acme-data.example/pricing",
+      "destination_url": "https://www.acme-data.example/pricing?utm_source=google&utm_medium=cpc&gclid=SYNTH456",
+      "primary_text_cutoff": null,
+      "assets": []
+    },
+    {
+      "body": null,
+      "headline": "Acme Data Contact Database | Unlimited Exports | Start Today",
+      "description": "Flat pricing for the whole team. Sync to your CRM in minutes.",
+      "cta_text": null,
+      "display_url": "acme-data.example/pricing",
+      "destination_url": "https://www.acme-data.example/pricing?utm_source=google&utm_medium=cpc&gclid=SYNTH456",
+      "primary_text_cutoff": null,
+      "assets": []
+    }
+  ],
+  "provenance": {
+    "source": "synthetic",
+    "adapter_version": "make_acme_ads/1",
+    "collected_at": "2026-10-01T12:00:00Z",
+    "filters": {
+      "seed": 20261001
+    }
+  }
+}

@@ -1,0 +1,57 @@
+{
+  "platform": "chatgpt",
+  "library_id": "obs-0005",
+  "sub_platform": "chat",
+  "advertiser": {
+    "name": "Initech Intel",
+    "platform_id": "Initech Intel",
+    "kind": "display_name"
+  },
+  "library_url": null,
+  "format": "card",
+  "regions": [
+    "UK"
+  ],
+  "first_seen": "2026-10-01",
+  "last_seen": "2026-10-01",
+  "still_active": null,
+  "paid_by": null,
+  "flags": {
+    "thought_leader": false,
+    "partnership": false,
+    "lead_form": false
+  },
+  "variants": [
+    {
+      "body": null,
+      "headline": "Initech Intel: technographic data",
+      "description": "See the tech stack of any company.",
+      "cta_text": "Learn more",
+      "display_url": null,
+      "destination_url": "https://www.initech-intel.example/technographics",
+      "primary_text_cutoff": null,
+      "assets": [
+        {
+          "kind": "image",
+          "source_url": "https://example.invalid/acme-demo/gpt-initech-1.jpg",
+          "headline": null,
+          "destination_url": null,
+          "position": 0,
+          "width": 600,
+          "height": 400,
+          "duration_s": null,
+          "transcript": null,
+          "ocr_text": null
+        }
+      ]
+    }
+  ],
+  "provenance": {
+    "source": "synthetic",
+    "adapter_version": "make_acme_ads/1",
+    "collected_at": "2026-10-01T12:00:00Z",
+    "filters": {
+      "seed": 20261001
+    }
+  }
+}

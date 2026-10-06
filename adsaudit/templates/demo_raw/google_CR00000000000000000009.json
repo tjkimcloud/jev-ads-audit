@@ -1,0 +1,44 @@
+{
+  "platform": "google",
+  "library_id": "CR00000000000000000009",
+  "sub_platform": "search",
+  "advertiser": {
+    "name": "Initech Intel",
+    "platform_id": "AR00000000000000000003",
+    "kind": "legal_entity"
+  },
+  "library_url": "https://example.invalid/library/google/CR00000000000000000009",
+  "format": "search",
+  "regions": [
+    "US"
+  ],
+  "first_seen": "2026-07-12",
+  "last_seen": "2026-09-11",
+  "still_active": false,
+  "paid_by": null,
+  "flags": {
+    "thought_leader": false,
+    "partnership": false,
+    "lead_form": false
+  },
+  "variants": [
+    {
+      "body": null,
+      "headline": "Technographic Data | See Every Tech Stack | Initech Intel",
+      "description": "Know which tools 20M+ companies use. Filter, score and export.",
+      "cta_text": null,
+      "display_url": "initech-intel.example/technographics",
+      "destination_url": "https://www.initech-intel.example/technographics?utm_source=google&utm_medium=cpc&gclid=SYNTH456",
+      "primary_text_cutoff": null,
+      "assets": []
+    }
+  ],
+  "provenance": {
+    "source": "synthetic",
+    "adapter_version": "make_acme_ads/1",
+    "collected_at": "2026-10-01T12:00:00Z",
+    "filters": {
+      "seed": 20261001
+    }
+  }
+}

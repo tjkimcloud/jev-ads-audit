@@ -1,0 +1,93 @@
+{
+  "platform": "linkedin",
+  "library_id": "700000005",
+  "sub_platform": "feed",
+  "advertiser": {
+    "name": "Acme Data",
+    "platform_id": "acme-data",
+    "kind": "page"
+  },
+  "library_url": "https://example.invalid/library/linkedin/700000005",
+  "format": "document",
+  "regions": [
+    "US"
+  ],
+  "first_seen": "2026-08-19",
+  "last_seen": "2026-08-23",
+  "still_active": false,
+  "paid_by": null,
+  "flags": {
+    "thought_leader": false,
+    "partnership": false,
+    "lead_form": true
+  },
+  "variants": [
+    {
+      "body": "Our 2026 benchmark: how 400 sales teams measure contact data quality. Free download.",
+      "headline": "The 2026 Contact Data Benchmark",
+      "description": null,
+      "cta_text": "Download",
+      "display_url": null,
+      "destination_url": null,
+      "primary_text_cutoff": null,
+      "assets": [
+        {
+          "kind": "document_page",
+          "source_url": "https://example.invalid/acme-demo/li-acme-doc-1.jpg",
+          "headline": null,
+          "destination_url": null,
+          "position": 0,
+          "width": 1080,
+          "height": 1350,
+          "duration_s": null,
+          "transcript": null,
+          "ocr_text": "The 2026 Contact Data Benchmark"
+        },
+        {
+          "kind": "document_page",
+          "source_url": "https://example.invalid/acme-demo/li-acme-doc-2.jpg",
+          "headline": null,
+          "destination_url": null,
+          "position": 1,
+          "width": 1080,
+          "height": 1350,
+          "duration_s": null,
+          "transcript": null,
+          "ocr_text": "Chapter 1: Why bounce rates hide the real cost"
+        },
+        {
+          "kind": "document_page",
+          "source_url": "https://example.invalid/acme-demo/li-acme-doc-3.jpg",
+          "headline": null,
+          "destination_url": null,
+          "position": 2,
+          "width": 1080,
+          "height": 1350,
+          "duration_s": null,
+          "transcript": null,
+          "ocr_text": "Chapter 2: Measuring connect rates"
+        },
+        {
+          "kind": "document_page",
+          "source_url": "https://example.invalid/acme-demo/li-acme-doc-4.jpg",
+          "headline": null,
+          "destination_url": null,
+          "position": 3,
+          "width": 1080,
+          "height": 1350,
+          "duration_s": null,
+          "transcript": null,
+          "ocr_text": "Chapter 3: A scorecard you can use tomorrow"
+        }
+      ]
+    }
+  ],
+  "provenance": {
+    "source": "synthetic",
+    "adapter_version": "make_acme_ads/1",
+    "collected_at": "2026-10-01T12:00:00Z",
+    "filters": {
+      "seed": 20261001
+    }
+  }
+}
