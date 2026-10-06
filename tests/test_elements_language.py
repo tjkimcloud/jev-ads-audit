@@ -36,3 +36,22 @@ def test_english_or_unknown(text):
 
 def test_english_words_shared_with_other_languages_do_not_flip_it():
     assert is_english("Cost per rep, per day, per seat") is True
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["営業チームのための検証済み連絡先データ", "Проверенные контактные данные для отдела продаж", "بيانات اتصال موثقة لفريق المبيعات"],
+)
+def test_non_latin_script_is_not_english(text):
+    assert is_english(text) is False
+
+
+def test_mostly_latin_with_some_other_script_is_english():
+    assert is_english("Verified contact data for sales teams in 東京") is True
+
+
+def test_words_common_in_english_copy_are_not_foreign_evidence():
+    from adsaudit.elements.language import FOREIGN
+
+    assert "pour" not in FOREIGN and "die" not in FOREIGN
+    assert is_english("Pour die-hard reps a coffee; pour data into the CRM") is True

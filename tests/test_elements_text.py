@@ -43,7 +43,15 @@ def test_truncate_never_splits_a_word():
         ("Paragraph.\n\nNext paragraph.", ["Paragraph.", "Next paragraph."]),
         ("98.5% accuracy. Really.", ["98.5% accuracy.", "Really."]),
         ("  ", []),
-        ("Wait... what?", ["Wait...", "what?"]),
+        ("Wait... what?", ["Wait... what?"]),  # next token is lowercase: same sentence
+        ("Teams in the U.S. and U.K. Trust us.", ["Teams in the U.S. and U.K. Trust us."]),
+        ("Tools, e.g. Acme Data, help. Really.", ["Tools, e.g. Acme Data, help.", "Really."]),
+        ("Mr. Smith vs. Dr. Jones. Next.", ["Mr. Smith vs. Dr. Jones.", "Next."]),
+        ("Globex Inc. Ltd. etc. Done. Yes.", ["Globex Inc. Ltd. etc. Done.", "Yes."]),
+        ("Ask J.R.R. Tolkien. Then go.", ["Ask J.R.R. Tolkien.", "Then go."]),
+        ('He said "Stop." Then left.', ['He said "Stop."', "Then left."]),
+        ("(See below.) Next one.", ["(See below.)", "Next one."]),
+        ("データ。テスト！本当？", ["データ。", "テスト！", "本当？"]),
     ],
 )
 def test_split_sentences(text, expected):
@@ -57,8 +65,12 @@ def test_first_line():
     assert first_line(" \n ") is None
 
 
-def test_opening_window_is_first_sentence():
-    assert opening_window("Okay, real talk. Our rate doubled.", 3) == "Okay, real talk."
+def test_opening_window_adds_sentences_up_to_the_cap():
+    assert opening_window("Okay, real talk. Our rate doubled.", 3) == "Okay, real talk. Our rate doubled."
+    # 3 + 4 words fit in 12; the next 6 would not.
+    text = "Okay, real talk. Our dial-to-connect rate doubled. Here's the only thing we changed."
+    assert opening_window(text, 3) == "Okay, real talk. Our dial-to-connect rate doubled."
+    assert opening_window(text, 5) == text
 
 
 def test_opening_window_caps_unpunctuated_transcripts():

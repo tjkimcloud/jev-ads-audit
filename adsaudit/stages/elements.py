@@ -18,7 +18,9 @@ gets eight rows (`adsaudit.elements.extract.ELEMENTS`). Payload shapes are docum
   the rest continue. Database errors propagate.
 - `subject` uses `ws.subject.positioning` and, when `ws.subject.proof_points_path` is set, the
   proof points file (relative paths resolve against the workspace root): one point per line,
-  blank lines and `#` headings ignored, list markers stripped, duplicates dropped.
+  blank lines and `#` headings ignored, list markers stripped, duplicates dropped. Only the first
+  MAX_PROOF_POINTS (20) points are kept, stopping before the total would pass
+  MAX_PROOF_POINTS_CHARS (2,000 characters), so the subject request stays small.
 """
 
 from __future__ import annotations
@@ -48,6 +50,8 @@ from adsaudit.ops.failures import record_failure
 
 STAGE = "elements"
 MAX_PROOF_POINTS_BYTES = 256 * 1024
+MAX_PROOF_POINTS = 20
+MAX_PROOF_POINTS_CHARS = 2000
 _LIST_MARKER = re.compile(r"^(?:[-*•+]|\d+[.)])\s+")
 
 
@@ -130,8 +134,11 @@ def load_proof_points(ws: Workspace, ws_root: Path | None) -> tuple[str, ...]:
         if not line or line.startswith("#"):
             continue
         point = _LIST_MARKER.sub("", line).strip()
-        if point and point not in points:
-            points.append(point)
+        if not point or point in points:
+            continue
+        if len(points) >= MAX_PROOF_POINTS or sum(map(len, points)) + len(point) > MAX_PROOF_POINTS_CHARS:
+            break
+        points.append(point)
     return tuple(points)
 
 
@@ -201,13 +208,16 @@ def build_elements(
     ws_root: Path | None = None,
     cutoffs: dict[str, int] | None = None,
 ) -> ElementsReport:
-    """Extract and store elements for every current variant. `cutoffs` overrides FALLBACK_CUTOFFS."""
+    """Extract and store elements for every current variant.
+
+    `cutoffs` ({platform: characters}) is merged over FALLBACK_CUTOFFS.
+    """
     ctx = Context(
         competitor_names=tuple(b.name for b in ws.brands),
         subject_name=ws.subject.name,
         positioning=ws.subject.positioning,
         proof_points=load_proof_points(ws, ws_root),
-        cutoffs=dict(FALLBACK_CUTOFFS if cutoffs is None else cutoffs),
+        cutoffs={**FALLBACK_CUTOFFS, **(cutoffs or {})},
     )
     report = ElementsReport()
     skipped: Counter[str] = Counter()
