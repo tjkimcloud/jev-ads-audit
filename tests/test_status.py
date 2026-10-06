@@ -3,7 +3,7 @@ from pathlib import Path
 import pytest
 
 from adsaudit.config.loader import load_workspace
-from adsaudit.db.connection import database
+from adsaudit.db.connection import _migration_files, database
 from adsaudit.ops.costs import record_cost
 from adsaudit.ops.failures import record_failure
 from adsaudit.ops.manifest import start_run
@@ -23,7 +23,7 @@ def test_fresh_workspace_status(ws_conn):
     ws, conn = ws_conn
     report = build_status(ws, conn)
     assert report.workspace == "acme-demo"
-    assert report.schema_version == "0002_ads"
+    assert report.schema_version == _migration_files()[-1][0]  # the newest migration
     assert report.runs == []
     assert report.failures == {}
     assert report.costs == {}

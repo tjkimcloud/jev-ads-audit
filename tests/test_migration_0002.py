@@ -6,7 +6,7 @@ from contextlib import closing
 import pytest
 
 from adsaudit.db import connection
-from adsaudit.db.connection import current_version, database, migrate
+from adsaudit.db.connection import database, migrate
 
 NEW_TABLES = {
     "advertisers", "ads", "variants", "assets", "pages", "ad_pages", "elements", "judgments", "reviews",
@@ -65,7 +65,7 @@ def _ad(conn, record_id="linkedin:1", platform_id="acme-data"):
 
 def test_fresh_db_has_all_tables(conn):
     assert NEW_TABLES <= _tables(conn)
-    assert current_version(conn) == "0002_ads"
+    assert conn.execute("SELECT 1 FROM schema_migrations WHERE version = '0002_ads'").fetchone()
 
 
 def test_applies_on_top_of_a_b0_database(tmp_path, monkeypatch):

@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 from adsaudit import cli
-from adsaudit.db.connection import database
+from adsaudit.db.connection import _migration_files, database
 from adsaudit.export import csv_export
 from adsaudit.export.csv_export import export_csv, guard_cell
 from adsaudit.ops.costs import record_cost
@@ -39,7 +39,7 @@ def test_every_table_exported_with_row_counts(conn, tmp_path):
     folder = export_csv(conn, tmp_path / "exports")
     assert {p.stem for p in folder.glob("*.csv")} == TABLES
     counts = {name: len(_read(folder / f"{name}.csv")) - 1 for name in TABLES}
-    assert counts == {name: 0 for name in TABLES} | {"schema_migrations": 2, "runs": 1, "failures": 2, "costs": 1}
+    assert counts == {name: 0 for name in TABLES} | {"schema_migrations": len(_migration_files()), "runs": 1, "failures": 2, "costs": 1}
     header, row = _read(folder / "runs.csv")
     assert header[:3] == ["run_id", "workspace", "kind"]
     assert row[0] == run_id
