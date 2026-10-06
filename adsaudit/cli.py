@@ -1,4 +1,4 @@
-"""Command line: `adsaudit [-w WORKSPACE] {init,status,estimate,export}`.
+"""Command line: `adsaudit [-w WORKSPACE] {init,status,estimate,run,import-csv,review,eval,export}`.
 
 Exit codes: 0 ok, 1 internal failure (e.g. a migration could not be applied), 2 something the
 user can fix (bad config, missing workspace, foreign database, bad arguments).
@@ -21,12 +21,18 @@ from rich.table import Table
 
 from adsaudit.config.loader import load_workspace
 from adsaudit.config.schema import Workspace
-from adsaudit.db.connection import MigrationError, database
+from adsaudit.db.connection import MigrationError, database, transaction
 from adsaudit.errors import UserError
 from adsaudit.export.csv_export import export_csv
 from adsaudit.ops.estimate import HEADROOM, estimate
+from adsaudit.ops.manifest import finish_run, start_run
 from adsaudit.ops.status import build_status
+from adsaudit.packs import HOOK_CANDIDATE_ID, load_packs
 from adsaudit.paths import WorkspacePaths, resolve_workspace
+from adsaudit.review.server import serve
+from adsaudit.sources.csv_import import csv_to_raw
+from adsaudit.stages.eval import run_eval
+from adsaudit.stages.runner import RunOptions, parse_stages, requests_for_eval, run_pipeline
 
 TEMPLATE_PACKAGE = "adsaudit.templates"
 _WORKSPACE_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
@@ -225,6 +231,97 @@ def cmd_export(args: argparse.Namespace, out: Console) -> int:
     return 0
 
 
+def _ask(prompt: str) -> bool:
+    """Yes/no on the terminal; anything but y/yes (or no terminal at all) is a no."""
+    try:
+        return input(_safe(prompt) + " [y/N] ").strip().lower() in ("y", "yes")
+    except (EOFError, OSError):
+        return False
+
+
+def cmd_run(args: argparse.Namespace, out: Console) -> int:
+    paths, ws = _load(args)
+    opts = RunOptions(
+        stages=parse_stages(args.stages),
+        raw_dir=Path(args.raw).expanduser() if args.raw else None,
+        mode=args.mode,
+        limit=args.limit,
+        dry_run=args.dry_run,
+        yes=args.yes,
+    )
+    run_pipeline(paths, ws, opts, confirm=_ask, out=lambda line: _say(out, line))
+    return 0
+
+
+def cmd_import_csv(args: argparse.Namespace, out: Console) -> int:
+    paths, _ = _load(args)
+    out_dir = Path(args.out).expanduser() if args.out else paths.raw
+    n = csv_to_raw(Path(args.file).expanduser(), args.platform, out_dir)
+    _say(out, f"Wrote {n} ad{'s' if n != 1 else ''} to {out_dir}")
+    _say(out, f"Next: adsaudit -w {paths.root} run --stages normalize" + (f" --raw {out_dir}" if args.out else ""))
+    return 0
+
+
+def _question_texts(names: list[str]) -> dict[str, dict]:
+    """Question id -> {instructions, criteria} for the review page."""
+    resolved = load_packs(names)
+    texts = {
+        qid: {"instructions": q.instructions, "criteria": q.jev().get("criteria")}
+        for questions in resolved.elements.values()
+        for qid, q in questions.items()
+    }
+    if resolved.hook_candidate is not None:
+        texts[HOOK_CANDIDATE_ID] = {"instructions": resolved.hook_candidate.instructions, "criteria": None}
+    return texts
+
+
+def cmd_review(args: argparse.Namespace, out: Console) -> int:
+    paths, ws = _load(args)
+    serve(
+        paths.root, ws,
+        reviewer=args.reviewer,
+        open_browser=not args.no_browser,
+        questions=_question_texts(ws.packs),
+        out=lambda line: _say(out, line),
+    )
+    return 0
+
+
+def cmd_eval(args: argparse.Namespace, out: Console) -> int:
+    paths, ws = _load(args)
+    resolved = load_packs(ws.packs) if args.repeat else None
+    with database(paths.db) as conn:
+        manifest = {"repeat": args.repeat, "pack_version": resolved.pack_version if resolved else None}
+        with transaction(conn):
+            run_id = start_run(conn, ws.name, "eval", manifest)
+        status = "failed"
+        try:
+            report = run_eval(
+                conn, ws, run_id,
+                repeat=args.repeat,
+                confirm=args.yes,
+                ws_root=paths.root,
+                requests_for=requests_for_eval(conn, resolved) if resolved else None,
+            )
+            status = "succeeded"
+        finally:
+            with transaction(conn):
+                finish_run(conn, run_id, status)
+    for line in report.summary_lines():
+        _say(out, line)
+    return 0
+
+
+def _positive_int(text: str) -> int:
+    try:
+        value = int(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"{text!r} is not a whole number") from None
+    if value < 1:
+        raise argparse.ArgumentTypeError(f"must be at least 1, got {value}")
+    return value
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="adsaudit", description="Competitor and own-account ad intelligence.")
     parser.add_argument(
@@ -248,6 +345,50 @@ def build_parser() -> argparse.ArgumentParser:
     p_est = sub.add_parser("estimate", help="pre-run cost estimate against the workspace budgets")
     p_est.add_argument("--pilot", action="store_true", help="estimate the pilot sample instead of a full run")
     p_est.set_defaults(func=cmd_estimate)
+
+    p_run = sub.add_parser(
+        "run",
+        help="run pipeline stages (normalize, elements, judge) under one recorded run",
+        description="Run the given stages in pipeline order under one run. Before judge, shows the Jev "
+        "estimate and asks for confirmation when it is above budgets.confirm_above_usd (skip with --yes). "
+        "--dry-run still runs normalize and elements (local, free) but only plans judge: no Jev calls.",
+    )
+    p_run.add_argument("--stages", required=True, metavar="LIST", help="comma-separated: normalize,elements,judge")
+    p_run.add_argument("--raw", metavar="DIR", help="folder of raw JSON records (default: <workspace>/raw)")
+    p_run.add_argument("--mode", choices=("pilot", "full"), default="pilot", help="spend-guard mode (default: pilot)")
+    p_run.add_argument("--limit", type=_positive_int, metavar="N", help="judge at most N creative units")
+    p_run.add_argument("--dry-run", action="store_true", help="plan and estimate judge without calling Jev")
+    p_run.add_argument("--yes", action="store_true", help="don't ask before spending")
+    p_run.set_defaults(func=cmd_run)
+
+    p_csv = sub.add_parser(
+        "import-csv",
+        help="turn a CSV export of ads into raw records for normalize",
+        description="Convert a CSV (one row per ad variant) into raw JSON records, one file per ad.",
+    )
+    p_csv.add_argument("file", metavar="FILE")
+    p_csv.add_argument("--platform", required=True, help="linkedin, meta, google or chatgpt")
+    p_csv.add_argument("--out", metavar="DIR", help="where to write the records (default: <workspace>/raw)")
+    p_csv.set_defaults(func=cmd_import_csv)
+
+    p_review = sub.add_parser(
+        "review",
+        help="open the local review page to confirm or correct judgments",
+        description="Serve the review page on 127.0.0.1 until Ctrl-C. Reviews are written to the workspace.",
+    )
+    p_review.add_argument("--reviewer", metavar="NAME", help="your name on the reviews (default: digest_owner)")
+    p_review.add_argument("--no-browser", action="store_true", help="print the URL instead of opening a browser")
+    p_review.set_defaults(func=cmd_review)
+
+    p_eval = sub.add_parser(
+        "eval",
+        help="agreement and calibration of judgments against reviews",
+        description="Write reports/eval-<run>.md: per-question agreement with reviewers and calibration. "
+        "--repeat N also re-asks Jev about N random units (real calls, bypassing the cache; needs --yes).",
+    )
+    p_eval.add_argument("--repeat", type=int, default=0, metavar="N", help="re-judge N units to measure repeatability")
+    p_eval.add_argument("--yes", action="store_true", help="confirm the paid calls --repeat makes")
+    p_eval.set_defaults(func=cmd_eval)
 
     p_export = sub.add_parser(
         "export",
