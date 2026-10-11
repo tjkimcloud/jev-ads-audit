@@ -1,7 +1,8 @@
 """Export every workspace table to CSV for Excel and Google Sheets.
 
 - One file per table, discovered from sqlite_master, so tables added by later migrations
-  export without code changes.
+  export without code changes. Full-text indexes (virtual tables and their shadow tables) are
+  skipped: they only copy text that other tables already hold.
 - UTF-8 with BOM so Excel detects the encoding; header row; values as stored; NULL -> empty.
 - Ad copy and error text are untrusted: string cells that a spreadsheet would read as a
   formula are prefixed with an apostrophe. Numbers are left alone.
@@ -42,11 +43,17 @@ def _quote_ident(name: str) -> str:
 
 
 def _tables(conn: sqlite3.Connection) -> list[str]:
+    """Every table except SQLite's own and full-text indexes (virtual tables and their shadow
+    tables): those hold a rebuildable copy of text exported elsewhere."""
     rows = conn.execute(
-        "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\' "
+        "SELECT name, sql FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\' "
         "ORDER BY name"
-    )
-    return [r[0] for r in rows]
+    ).fetchall()
+    virtual = [r[0] for r in rows if (r[1] or "").upper().startswith("CREATE VIRTUAL TABLE")]
+    return [
+        r[0] for r in rows
+        if r[0] not in virtual and not any(r[0].startswith(f"{v}_") for v in virtual)
+    ]
 
 
 def _new_folder(exports_root: Path) -> Path:

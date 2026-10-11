@@ -17,6 +17,7 @@ ACME = Path(__file__).resolve().parent.parent / "examples" / "acme"
 TABLES = {
     "schema_migrations", "runs", "failures", "costs",
     "advertisers", "ads", "variants", "assets", "pages", "ad_pages", "elements", "judgments", "reviews",
+    "text_index_state", "searches", "search_results",
 }
 
 
@@ -103,6 +104,12 @@ def test_negative_numbers_stay_numeric(conn, tmp_path):
 )
 def test_guard_cell(value, expected):
     assert guard_cell(value) == expected
+
+
+def test_full_text_index_tables_are_not_exported(conn, tmp_path):
+    # ad_text_fts is a rebuildable copy of variant text; it and its FTS5 shadow tables stay out.
+    folder = export_csv(conn, tmp_path / "exports")
+    assert not [p.name for p in folder.glob("ad_text_fts*")]
 
 
 def test_empty_database_gives_header_only_files(tmp_path):
