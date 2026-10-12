@@ -241,11 +241,23 @@ def test_reviews_count_toward_progress_and_show_on_the_row(srv, ids):
     assert rows[ids["tone"]]["session_decision"] == "skip"
 
 
+def _on_screen(server, i):
+    ad = _get(server, f"/api/ad/{i}")
+    return ad["unit_id"], [r["judgment_id"] for g in ad["groups"] for r in g["rows"]]
+
+
+def _confirm_all(server, i, *, unit_id=None, judgment_ids=None, **kw):
+    unit, shown = _on_screen(server, i)
+    body = {"index": i, "unit_id": unit if unit_id is None else unit_id,
+            "judgment_ids": shown if judgment_ids is None else judgment_ids}
+    return _request(server, "POST", "/api/confirm-all", body=body, **kw)
+
+
 def test_confirm_all_only_touches_untouched_rows(srv, ws_root, ids):
     i = _ad_index(srv, "linkedin:1#v0")
     _request(srv, "POST", "/api/review", body={"judgment_id": ids["hook_type"], "decision": "correct", "corrected_answer": {"choice": "question"}})
     _request(srv, "POST", "/api/review", body={"judgment_id": ids["tone"], "decision": "skip"})
-    status, _, body = _request(srv, "POST", "/api/confirm-all", body={"index": i})
+    status, _, body = _confirm_all(srv, i)
     assert status == 201, body
     assert sorted(json.loads(body)["confirmed"]) == sorted([ids["names_pain"], ids["offer_type"]])
     by_id = {}
@@ -258,33 +270,76 @@ def test_confirm_all_only_touches_untouched_rows(srv, ws_root, ids):
     assert ids["globex"] not in by_id  # another ad
     assert _get(srv, "/api/session")["reviewed"] == 4
     # Again: nothing left to confirm.
-    status, _, body = _request(srv, "POST", "/api/confirm-all", body={"index": i})
+    status, _, body = _confirm_all(srv, i)
     assert status == 201 and json.loads(body)["confirmed"] == []
     assert len(_reviews(ws_root)) == 5
 
 
+def test_confirm_all_confirms_only_the_listed_ids(srv, ws_root, ids):
+    i = _ad_index(srv, "linkedin:1#v0")
+    status, _, body = _confirm_all(srv, i, judgment_ids=[ids["names_pain"]])
+    assert status == 201 and json.loads(body)["confirmed"] == [ids["names_pain"]]
+    assert {r["judgment_id"] for r in _reviews(ws_root)} == {ids["done"], ids["names_pain"]}
+
+
+def test_confirm_all_rejects_a_unit_id_that_does_not_match_the_queue(srv, ws_root, ids):
+    i = _ad_index(srv, "linkedin:1#v0")
+    assert _confirm_all(srv, i, unit_id="linkedin:2#v0")[0] == 409
+    assert len(_reviews(ws_root)) == 1
+
+
+def test_confirm_all_rejects_ids_from_another_ad(srv, ws_root, ids):
+    i = _ad_index(srv, "linkedin:1#v0")
+    assert _confirm_all(srv, i, judgment_ids=[ids["names_pain"], ids["globex"]])[0] == 400
+    assert len(_reviews(ws_root)) == 1
+
+
 def test_confirm_all_skips_rows_that_stopped_being_current(srv, ws_root, ids):
     i = _ad_index(srv, "linkedin:1#v0")
+    shown = _on_screen(srv, i)[1]
     with closing(connect(ws_root / "audit.db")) as conn:
         conn.execute("UPDATE elements SET payload_sha256 = ? WHERE unit_id = 'linkedin:1#v0' AND element = 'offer'", ("1" * 64,))
-    confirmed = json.loads(_request(srv, "POST", "/api/confirm-all", body={"index": i})[2])["confirmed"]
+    confirmed = json.loads(_confirm_all(srv, i, judgment_ids=shown)[2])["confirmed"]
     assert ids["offer_type"] not in confirmed and ids["names_pain"] in confirmed
+
+
+GOOD = {"unit_id": "linkedin:1#v0", "judgment_ids": [1]}
 
 
 @pytest.mark.parametrize(
     "body,status",
-    [({"index": 5}, 404), ({"index": -1}, 400), ({"index": "0"}, 400), ({"index": True}, 400), ({}, 400), ({"index": 0, "x": 1}, 400), ([0], 400)],
+    [
+        ({**GOOD, "index": 5}, 404), ({**GOOD, "index": -1}, 400), ({**GOOD, "index": "0"}, 400),
+        ({**GOOD, "index": True}, 400), ({}, 400), ({"index": 0}, 400), ({**GOOD, "index": 0, "x": 1}, 400),
+        ({"index": 0, "unit_id": 5, "judgment_ids": [1]}, 400), ({"index": 0, "unit_id": "linkedin:1#v0", "judgment_ids": "1"}, 400),
+        ({"index": 0, "unit_id": "linkedin:1#v0", "judgment_ids": [True]}, 400),
+        ({"index": 0, "unit_id": "linkedin:1#v0", "judgment_ids": [0]}, 400),
+        ({"index": 0, "unit_id": "linkedin:1#v0", "judgment_ids": list(range(1, 2000))}, 400),
+        ([0], 400),
+    ],
 )
 def test_confirm_all_rejects_bad_bodies(srv, ws_root, body, status):
+    if isinstance(body, dict) and body.get("index") == 0 and body.get("unit_id") == "linkedin:1#v0":
+        body = {**body, "index": _ad_index(srv, "linkedin:1#v0")}
     assert _request(srv, "POST", "/api/confirm-all", body=body)[0] == status
     assert len(_reviews(ws_root)) == 1  # only the fixture's earlier review
 
 
 def test_confirm_all_needs_json_and_same_origin(srv, ws_root):
-    assert _request(srv, "POST", "/api/confirm-all", body={"index": 0}, headers={"Content-Type": "text/plain"})[0] == 415
-    assert _request(srv, "POST", "/api/confirm-all", body={"index": 0}, headers={"Origin": "http://evil.example"})[0] == 403
+    i = _ad_index(srv, "linkedin:1#v0")
+    assert _confirm_all(srv, i, headers={"Content-Type": "text/plain"})[0] == 415
+    assert _confirm_all(srv, i, headers={"Origin": "http://evil.example"})[0] == 403
     assert _request(srv, "GET", "/api/confirm-all")[0] == 405
     assert len(_reviews(ws_root)) == 1
+
+
+def test_session_resume_points_at_the_first_ad_with_untouched_rows(srv, ids):
+    assert _get(srv, "/api/session")["resume"] == 0
+    first_unit, shown = _on_screen(srv, 0)
+    _confirm_all(srv, 0)
+    assert _get(srv, "/api/session")["resume"] == 1
+    _confirm_all(srv, 1)
+    assert _get(srv, "/api/session")["resume"] == 2  # every ad done: the finished screen
 
 
 def test_confirm_all_is_not_available_in_cards_mode(started):
@@ -368,6 +423,8 @@ CASES = [
     ("ads", "0", {"tagName": "BODY"}, None),
     ("ads", "s", {"tagName": "BODY"}, "skip"),
     ("ads", "3", {"tagName": "INPUT"}, None),
+    ("ads", "Enter", {"tagName": "BODY", "composing": True}, None),  # an IME is composing text
+    ("ads", "3", {"tagName": "BODY", "composing": True}, None),
     ("cards", "Enter", {"tagName": "BODY"}, "enter"),
     ("cards", "Enter", {"tagName": "BUTTON", "opt": True}, "enter"),
     ("cards", "Enter", {"tagName": "BUTTON", "opt": False}, None),
@@ -382,7 +439,7 @@ def test_keyboard_handler_never_confirms_from_a_focused_control():
     script = (
         _key_action_source()
         + "\nconst cases = JSON.parse(process.argv[1]);\n"
-        "const out = cases.map(([mode, key, t]) => keyAction(mode, {key: key, metaKey: false, ctrlKey: false, altKey: false,"
+        "const out = cases.map(([mode, key, t]) => keyAction(mode, {key: key, metaKey: false, ctrlKey: false, altKey: false, isComposing: !!t.composing,"
         " target: {tagName: t.tagName, classList: {contains: (c) => c === 'opt' && !!t.opt}}}));\n"
         "process.stdout.write(JSON.stringify(out));\n"
     )
@@ -453,3 +510,140 @@ def test_serve_prints_ad_view_capacity(ws_root, monkeypatch):
     lines.clear()
     review_server.serve(ws_root, _ws(), reviewer="Pat Example", open_browser=False, mode="cards", out=lines.append)
     assert lines[1].startswith("5 judgments queued (capacity 135)")
+
+
+# -- ad view controller, driven under node with a fake API -----------------------------------------
+
+
+def _block(name: str) -> str:
+    m = re.search(rf"// BEGIN {name}\n(.*?)// END {name}", _html(), re.S)
+    assert m, f"{name} block missing"
+    return m.group(1)
+
+
+HARNESS = r"""
+function row(id, label) {
+  return { judgment_id: id, type: 'choice', answer: { label: label, confidence: 0.8 },
+           options: [{ key: 'pain', label: 'pain' }, { key: 'stat', label: 'stat' }], session_decision: null };
+}
+const ADS = [
+  { index: 0, unit_id: 'u0', full_ad: null, groups: [{ element: 'hook', rows: [row(11, 'pain'), row(12, 'pain')] }] },
+  { index: 1, unit_id: 'u1', full_ad: null, groups: [{ element: 'body', rows: [row(21, 'stat')] }] },
+];
+function harness() {
+  const h = { posts: [], gets: [], failGets: false, hold: null, finished: 0, statuses: [] };
+  h.api = async (path, body) => {
+    if (body !== undefined) {
+      h.posts.push([path, body]);
+      return path === '/api/confirm-all' ? { confirmed: body.judgment_ids } : { review_id: h.posts.length };
+    }
+    h.gets.push(path);
+    if (h.hold) await h.hold;
+    if (h.failGets) throw new Error('offline');
+    return JSON.parse(JSON.stringify(ADS[Number(path.split('/').pop())]));
+  };
+  h.ui = { render() {}, paintRow() {}, scrollToRow() {}, progress() {}, finished() { h.finished += 1; },
+           status(m, err) { h.statuses.push(m); } };
+  h.ctl = adController(h.api, h.ui);
+  return h;
+}
+const SESSION = (resume) => ({ queue: [{ unit_id: 'u0', rows: 2 }, { unit_id: 'u1', rows: 1 }], total: 3, reviewed: 0, resume: resume });
+const key = (h, k, tag) => h.ctl.action(keyAction('ads', { key: k, target: { tagName: tag || 'BODY', classList: { contains: () => false } } }));
+"""
+
+
+def _node(scenario: str):
+    script = _block("keyAction") + _block("adController") + HARNESS + "\n(async () => {\n" + scenario + "\n})().catch((e) => { console.error(e); process.exit(1); });"
+    done = subprocess.run(["node", "-e", script], capture_output=True, text=True, timeout=30)
+    assert done.returncode == 0, done.stderr
+    return json.loads(done.stdout)
+
+
+needs_node = pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
+
+
+@needs_node
+def test_enter_on_a_row_already_decided_this_session_posts_nothing():
+    out = _node("""
+      const h = harness(); await h.ctl.start(SESSION(0));
+      await key(h, '2');                 // correct row 11 to 'stat'; focus moves to row 12
+      await key(h, 'ArrowUp');           // back to row 11
+      await key(h, 'Enter');             // must not add a confirm
+      const afterEnter = h.posts.length;
+      await key(h, '1');                 // a number key still changes it (back to Jev's answer = confirm)
+      process.stdout.write(JSON.stringify({ afterEnter, posts: h.posts }));
+    """)
+    assert out["afterEnter"] == 1
+    assert out["posts"][0] == ["/api/review", {"judgment_id": 11, "decision": "correct", "corrected_answer": {"choice": "stat"}}]
+    assert out["posts"][1] == ["/api/review", {"judgment_id": 11, "decision": "confirm"}]
+
+
+@needs_node
+def test_keys_on_the_finished_screen_post_nothing():
+    out = _node("""
+      const h = harness(); await h.ctl.start(SESSION(0));
+      await h.ctl.confirmAll();          // ad 0 -> loads ad 1
+      await h.ctl.confirmAll();          // ad 1 -> finished
+      const before = h.posts.length;
+      for (const k of ['Enter', '1', '2', 's', 'ArrowDown', 'j', 'J']) await key(h, k);
+      await h.ctl.confirmAll();
+      await h.ctl.decide('confirm');
+      await h.ctl.pick(0, 0);
+      const s = h.ctl.state;
+      process.stdout.write(JSON.stringify({ before, after: h.posts.length, finished: h.finished, ad: s.ad, rows: s.rows.length, posts: h.posts }));
+    """)
+    assert out["before"] == 2 and out["after"] == 2
+    assert out["finished"] >= 1 and out["ad"] is None and out["rows"] == 0
+    assert out["posts"][0] == ["/api/confirm-all", {"index": 0, "unit_id": "u0", "judgment_ids": [11, 12]}]
+    assert out["posts"][1] == ["/api/confirm-all", {"index": 1, "unit_id": "u1", "judgment_ids": [21]}]
+
+
+@needs_node
+def test_a_failed_fetch_keeps_the_current_ad_and_index():
+    out = _node("""
+      const h = harness(); await h.ctl.start(SESSION(0));
+      h.failGets = true;
+      await key(h, 'j');
+      h.failGets = false;
+      const pos = h.ctl.state.pos, unit = h.ctl.state.ad.unit_id;
+      await h.ctl.confirmAll();
+      process.stdout.write(JSON.stringify({ pos, unit, post: h.posts[0] }));
+    """)
+    assert out["pos"] == 0 and out["unit"] == "u0"
+    assert out["post"] == ["/api/confirm-all", {"index": 0, "unit_id": "u0", "judgment_ids": [11, 12]}]
+
+
+@needs_node
+def test_nothing_posts_while_an_ad_is_loading():
+    out = _node("""
+      const h = harness(); await h.ctl.start(SESSION(0));
+      let release; h.hold = new Promise((r) => { release = r; });
+      const loading = key(h, 'j');
+      await key(h, 'Enter'); await key(h, '2'); await h.ctl.confirmAll();
+      const during = h.posts.length, busy = h.ctl.state.busy;
+      release(); await loading;
+      process.stdout.write(JSON.stringify({ during, busy, pos: h.ctl.state.pos }));
+    """)
+    assert out == {"during": 0, "busy": True, "pos": 1}
+
+
+@needs_node
+def test_confirm_all_sends_only_untouched_rows_on_screen():
+    out = _node("""
+      const h = harness(); await h.ctl.start(SESSION(0));
+      await key(h, 's');                 // skip row 11
+      await h.ctl.confirmAll();
+      process.stdout.write(JSON.stringify(h.posts[1]));
+    """)
+    assert out == ["/api/confirm-all", {"index": 0, "unit_id": "u0", "judgment_ids": [12]}]
+
+
+@needs_node
+def test_reload_resumes_at_the_first_ad_with_untouched_rows():
+    out = _node("""
+      const a = harness(); await a.ctl.start(SESSION(1));
+      const b = harness(); await b.ctl.start(SESSION(2));
+      process.stdout.write(JSON.stringify({ a: [a.ctl.state.pos, a.gets], b: [b.ctl.state.ad, b.finished, b.gets] }));
+    """)
+    assert out["a"] == [1, ["/api/ad/1"]]
+    assert out["b"] == [None, 1, []]

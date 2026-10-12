@@ -355,3 +355,11 @@ def test_review_rejects_bad_flags(capsys, ws, fake_serve, argv):
         cli.main(["-w", str(ws), "review", "--no-browser", *argv])
     assert e.value.code == 2
     assert fake_serve == {}
+
+
+def test_review_focus_error_names_focus_when_the_packs_lack_a_focus_question(capsys, ws, fake_serve, monkeypatch):
+    monkeypatch.setattr(cli, "FOCUS_QUESTIONS", ("hook_type", "not_in_pack"))
+    code, _, err = run(capsys, "-w", str(ws), "review", "--no-browser", "--focus")
+    assert code == 2
+    assert "--focus" in err and "not_in_pack" in err and "--questions" not in err
+    assert fake_serve == {}

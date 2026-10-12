@@ -28,8 +28,9 @@ API (all need the token):
   GET  /api/ad/<index>         ads mode: the index-th ad of the queue, its current queued
                                judgments grouped by element, and the full ad
   POST /api/review             {judgment_id, decision, corrected_answer?, note?} -> 201 {review_id}
-  POST /api/confirm-all        ads mode: {index} -> 201 {confirmed: [judgment ids]}; confirms only
-                               the ad's rows not yet reviewed in this session
+  POST /api/confirm-all        ads mode: {index, unit_id, judgment_ids} -> 201 {confirmed: [ids]};
+                               409 if unit_id isn't the ad at index; confirms only the listed
+                               ids that are untouched this session and still current
 """
 
 from __future__ import annotations
@@ -92,6 +93,8 @@ MAX_URL = 2048
 MAX_ID = 2**63 - 1  # SQLite INTEGER PRIMARY KEY range
 log = logging.getLogger(__name__)
 _REVIEW_KEYS = {"judgment_id", "decision", "corrected_answer", "note"}
+_CONFIRM_ALL_KEYS = {"index", "unit_id", "judgment_ids"}
+MAX_CONFIRM_IDS = 1000
 
 # What each element shows Jev, in a reviewer's words.
 ELEMENT_LABELS = {
@@ -255,7 +258,11 @@ class ReviewServer(ThreadingHTTPServer):
         ids = self.judgment_ids
         with self._lock:
             reviewed = sum(1 for j in ids if j in self._decisions)
-        ads = self.mode == "ads"
+            ads = self.mode == "ads"
+            resume = next(
+                (i for i, a in enumerate(self.queue) if any(j not in self._decisions for j in a.judgment_ids)),  # type: ignore[union-attr]
+                len(self.queue),
+            ) if ads else None
         return {
             "mode": self.mode,
             "workspace": self.ws.name,
@@ -266,6 +273,7 @@ class ReviewServer(ThreadingHTTPServer):
             "queue": [{"unit_id": a.unit_id, "rows": len(a.judgment_ids)} for a in self.queue] if ads else self.queue,  # type: ignore[union-attr]
             "total": len(ids),
             "reviewed": reviewed,
+            "resume": resume,
         }
 
     def _current(self, conn: sqlite3.Connection, judgment_id: int) -> sqlite3.Row | None:
@@ -432,17 +440,34 @@ class ReviewServer(ThreadingHTTPServer):
             return int(cur.lastrowid)
 
     def confirm_all(self, body: Any) -> list[int]:
-        """Confirm the ad's rows not yet reviewed in this session (and still current), in one transaction."""
-        if not isinstance(body, dict) or set(body) != {"index"}:
-            raise _BadRequest(HTTPStatus.BAD_REQUEST, "body must be a JSON object with exactly the key 'index'")
-        index = body["index"]
+        """Confirm the listed rows of one ad that are untouched this session and still current.
+
+        The page sends the ad it shows (index and unit_id) and the judgment ids on screen, so a
+        stale or mismatched page can't confirm rows the reviewer never saw. One transaction.
+        """
+        if not isinstance(body, dict) or set(body) != _CONFIRM_ALL_KEYS:
+            raise _BadRequest(HTTPStatus.BAD_REQUEST, f"body must be a JSON object with exactly the keys {sorted(_CONFIRM_ALL_KEYS)}")
+        index, unit_id, listed = body["index"], body["unit_id"], body["judgment_ids"]
         if isinstance(index, bool) or not isinstance(index, int) or index < 0:
             raise _BadRequest(HTTPStatus.BAD_REQUEST, "index must be a non-negative integer")
+        if not isinstance(unit_id, str):
+            raise _BadRequest(HTTPStatus.BAD_REQUEST, "unit_id must be text")
+        if (
+            not isinstance(listed, list)
+            or len(listed) > MAX_CONFIRM_IDS
+            or any(isinstance(j, bool) or not isinstance(j, int) or not 1 <= j <= MAX_ID for j in listed)
+        ):
+            raise _BadRequest(HTTPStatus.BAD_REQUEST, f"judgment_ids must be a list of at most {MAX_CONFIRM_IDS} judgment ids")
         if index >= len(self.queue):
             raise _BadRequest(HTTPStatus.NOT_FOUND, "no ad with that index in this session")
         item: AdItem = self.queue[index]  # type: ignore[assignment]
+        if not hmac.compare_digest(unit_id.encode("utf-8", "replace"), item.unit_id.encode("utf-8", "replace")):
+            raise _BadRequest(HTTPStatus.CONFLICT, "that ad is not at this index in the session; reload the page")
+        if foreign := set(listed) - set(item.judgment_ids):
+            raise _BadRequest(HTTPStatus.BAD_REQUEST, f"{len(foreign)} judgment id(s) are not on this ad")
+        wanted_ids = set(listed)
         with self._lock, closing(self.open_db()) as conn:
-            untouched = [j for j in item.judgment_ids if j not in self._decisions]
+            untouched = [j for j in item.judgment_ids if j in wanted_ids and j not in self._decisions]
             todo = [r["judgment_id"] for r in self._current_rows(conn, untouched)]
             at = utc_now()
             with transaction(conn):

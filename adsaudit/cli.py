@@ -302,7 +302,8 @@ def cmd_review(args: argparse.Namespace, out: Console) -> int:
     if only is not None:
         known = set(texts) | {qid.split(".", 1)[0] for qid in texts}
         if unknown := [q for q in only if q not in known]:
-            raise UserError(f"unknown question ids for --questions: {', '.join(unknown)}")
+            flag = "--focus" if args.focus else "--questions"
+            raise UserError(f"unknown question ids for {flag} (not in this workspace's packs): {', '.join(unknown)}")
     serve(
         paths.root, ws,
         reviewer=args.reviewer,

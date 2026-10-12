@@ -171,7 +171,7 @@ li.row.done { opacity: .7; }
   // control (a button other than a card-mode option, a link, the Full ad toggle) keeps Enter
   // for its own click, so Enter never confirms from it.
   function keyAction(mode, ev) {
-    if (ev.metaKey || ev.ctrlKey || ev.altKey) return null;
+    if (ev.isComposing || ev.metaKey || ev.ctrlKey || ev.altKey) return null;
     const t = ev.target || {};
     const tag = t.tagName;
     if (tag === 'TEXTAREA' || tag === 'INPUT' || tag === 'SELECT') return null;
@@ -205,10 +205,8 @@ li.row.done { opacity: .7; }
   }
   const token = readToken();
 
-  const state = {
-    mode: 'ads', queue: [], pos: 0, item: null, selected: null, busy: false,
-    total: 0, reviewed: 0, ad: null, rows: [], row: 0,
-  };
+  // Card mode's state; the ad view keeps its own in adController.
+  const state = { mode: 'ads', queue: [], pos: 0, item: null, selected: null, busy: false, total: 0, reviewed: 0 };
 
   // Every untrusted string goes through textContent, in a bidi-isolated element.
   function text(tag, value, cls) {
@@ -315,11 +313,11 @@ li.row.done { opacity: .7; }
   }
 
   function setProgress() {
-    const answers = state.reviewed + ' of ' + state.total + ' answers reviewed';
     if (state.mode === 'ads') {
-      const n = state.queue.length;
-      $('progress').textContent = 'Ad ' + Math.min(state.pos + 1, n) + ' of ' + n + ' · ' + answers;
+      const a = ctl.state, n = a.queue.length;
+      $('progress').textContent = 'Ad ' + Math.min(a.pos + 1, n) + ' of ' + n + ' · ' + a.reviewed + ' of ' + a.total + ' answers reviewed';
     } else {
+      const answers = state.reviewed + ' of ' + state.total + ' answers reviewed';
       $('progress').textContent = Math.min(state.pos + 1, state.queue.length) + ' of ' + state.queue.length + ' · ' + answers;
     }
   }
@@ -448,6 +446,153 @@ li.row.done { opacity: .7; }
   // Ad view
   // ---------------------------------------------------------------------------------------
 
+  // BEGIN adController
+  // The ad view's state and every action that can write a review, with no DOM access, so its
+  // rules are tested under node: nothing posts without a loaded ad or while busy (saving or
+  // loading); Enter never re-decides a row already decided this session (a number key or a
+  // click does); the index changes only after an ad loads; confirm-all names the ad and the
+  // rows on screen, so the server can refuse a mismatch.
+  function adController(api, ui) {
+    const eq = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+    const done = Promise.resolve();
+    const s = { queue: [], pos: 0, ad: null, rows: [], row: 0, busy: false, finished: false, total: 0, reviewed: 0 };
+
+    function nextUntouched(from) {
+      for (let k = 1; k <= s.rows.length; k++) {
+        const i = (((from + k) % s.rows.length) + s.rows.length) % s.rows.length;
+        if (s.rows[i].session_decision == null) return i;
+      }
+      return -1;
+    }
+    function setRow(i, scroll) {
+      if (!s.ad || !s.rows.length) return;
+      const prev = s.row;
+      s.row = Math.max(0, Math.min(s.rows.length - 1, i));
+      if (prev !== s.row && prev < s.rows.length) ui.paintRow(prev);
+      ui.paintRow(s.row);
+      if (scroll) ui.scrollToRow(s.row);
+    }
+    function finish() {
+      s.ad = null; s.rows = []; s.row = 0; s.pos = s.queue.length; s.finished = true;
+      ui.finished();
+      ui.progress();
+    }
+    async function load(pos) {
+      if (s.busy || pos < 0) return;
+      if (pos >= s.queue.length) { finish(); return; }
+      s.busy = true;
+      let ad;
+      try {
+        ad = await api('/api/ad/' + pos);
+      } catch (e) {
+        ui.status('Could not load that ad: ' + e.message, true);
+        return;
+      } finally {
+        s.busy = false;
+      }
+      s.pos = pos; s.finished = false; s.ad = ad; s.rows = [];
+      for (const g of ad.groups) for (const r of g.rows) { r.picked = null; s.rows.push(r); }
+      const first = nextUntouched(-1);
+      s.row = first < 0 ? 0 : first;
+      ui.render();
+      ui.progress();
+    }
+    async function decide(decision, picked, i) {
+      if (!s.ad || s.busy) return;
+      if (i !== undefined) setRow(i, false);
+      const idx = s.row, row = s.rows[idx];
+      if (!row) return;
+      const body = { judgment_id: row.judgment_id, decision: decision };
+      if (decision === 'correct') { const c = {}; c[row.type] = picked; body.corrected_answer = c; }
+      s.busy = true;
+      try {
+        await api('/api/review', body);
+        if (row.session_decision == null) s.reviewed += 1;
+        row.session_decision = decision;
+        row.picked = decision === 'correct' ? picked : null;
+        ui.paintRow(idx);
+        ui.progress();
+        const next = nextUntouched(idx);
+        if (next >= 0) { ui.status('Saved: ' + decision + '.'); setRow(next, true); }
+        else ui.status('Saved: ' + decision + '. Every row on this ad is reviewed: press J for the next ad.');
+      } catch (e) {
+        ui.status('Not saved: ' + e.message, true);
+      } finally {
+        s.busy = false;
+      }
+    }
+    function pick(k, i) {
+      if (!s.ad || s.busy) return done;
+      if (i !== undefined) setRow(i, false);
+      const row = s.rows[s.row];
+      if (!row || k >= row.options.length) return done;
+      const key = row.options[k].key;
+      return eq(key, row.answer.label) ? decide('confirm') : decide('correct', key);
+    }
+    function enter() {
+      if (!s.ad || s.busy) return done;
+      const row = s.rows[s.row];
+      if (!row) return done;
+      if (row.session_decision != null) {
+        ui.status('Already reviewed. To change it, press a number or click an option.');
+        return done;
+      }
+      return decide('confirm');
+    }
+    async function confirmAll() {
+      if (!s.ad || s.busy) return;
+      const ids = s.rows.filter((r) => r.session_decision == null).map((r) => r.judgment_id);
+      if (ids.length) {
+        s.busy = true;
+        let res;
+        try {
+          res = await api('/api/confirm-all', { index: s.pos, unit_id: s.ad.unit_id, judgment_ids: ids });
+        } catch (e) {
+          ui.status('Not saved: ' + e.message, true);
+          return;
+        } finally {
+          s.busy = false;
+        }
+        const confirmed = new Set(res.confirmed);
+        s.rows.forEach((r, i) => {
+          if (!confirmed.has(r.judgment_id)) return;
+          if (r.session_decision == null) s.reviewed += 1;
+          r.session_decision = 'confirm';
+          ui.paintRow(i);
+        });
+        ui.status('Confirmed ' + confirmed.size + ' remaining answer' + (confirmed.size === 1 ? '' : 's') + '.');
+      }
+      await load(s.pos + 1);
+    }
+    function action(a) {
+      if (!a) return done;
+      if (a.startsWith('pick:')) return pick(Number(a.slice(5)));
+      if (a === 'confirm') return enter();
+      if (a === 'skip') return decide('skip');
+      if (a === 'next-row' && !s.busy) setRow(s.row + 1, true);
+      else if (a === 'prev-row' && !s.busy) setRow(s.row - 1, true);
+      else if (a === 'next-ad' && !s.finished) return load(s.pos + 1);
+      else if (a === 'prev-ad' && s.pos > 0) return load(s.pos - 1);
+      return done;
+    }
+    function start(session) {
+      s.queue = session.queue || [];
+      s.total = session.total || 0;
+      s.reviewed = session.reviewed || 0;
+      const resume = Number.isInteger(session.resume) ? Math.max(0, session.resume) : 0;
+      if (resume >= s.queue.length) { finish(); return done; }
+      return load(resume);
+    }
+    return { state: s, start, load, decide, pick, enter, confirmAll, action, setRow };
+  }
+  // END adController
+
+  function blurActive() {
+    if (document.activeElement && typeof document.activeElement.blur === 'function') document.activeElement.blur();
+  }
+
+  const rowNodes = [];  // per ad-view row: { li, chips, status }
+
   function decisionText(r) {
     if (r.session_decision === 'confirm') return 'Confirmed';
     if (r.session_decision === 'skip') return 'Skipped';
@@ -460,32 +605,16 @@ li.row.done { opacity: .7; }
   }
 
   function paintRow(i) {
-    const r = state.rows[i];
-    const li = r.node;
-    li.classList.toggle('current', i === state.row);
-    li.classList.toggle('done', r.session_decision != null);
-    r.chips.forEach((chip, k) => {
+    const a = ctl.state, r = a.rows[i], n = rowNodes[i];
+    if (!r || !n) return;
+    n.li.classList.toggle('current', i === a.row);
+    n.li.classList.toggle('done', r.session_decision != null);
+    n.chips.forEach((chip, k) => {
       chip.classList.toggle('picked', r.session_decision === 'correct' && same(r.options[k].key, r.picked));
     });
-    r.status.textContent = decisionText(r);
-    r.status.className = 'rstatus ' + (r.session_decision || '');
-  }
-
-  function setRow(i, scroll) {
-    if (!state.rows.length) return;
-    const prev = state.row;
-    state.row = Math.max(0, Math.min(state.rows.length - 1, i));
-    if (prev < state.rows.length) paintRow(prev);
-    paintRow(state.row);
-    if (scroll) state.rows[state.row].node.scrollIntoView({ block: 'nearest' });
-  }
-
-  function nextUntouched(from) {
-    for (let k = 1; k <= state.rows.length; k++) {
-      const i = (from + k) % state.rows.length;
-      if (state.rows[i].session_decision == null) return i;
-    }
-    return -1;
+    n.status.textContent = decisionText(r);
+    n.status.className = 'rstatus ' + (r.session_decision || '');
+    $('confirm-all').disabled = !a.rows.some((x) => x.session_decision == null);
   }
 
   function buildRow(r, index) {
@@ -512,7 +641,8 @@ li.row.done { opacity: .7; }
       if (k < 9) b.append(plain('span', String(k + 1), 'num'));
       b.append(text('span', optionLabel(r.type, opt)));
       if (opt.description) b.title = opt.description;
-      b.addEventListener('click', () => { setRow(index, false); pick(k); });
+      // Drop focus first: a focused chip would otherwise catch the next Enter.
+      b.addEventListener('click', () => { blurActive(); ctl.pick(k, index); });
       chips.append(b);
       return b;
     });
@@ -520,30 +650,33 @@ li.row.done { opacity: .7; }
     actions.className = 'actions';
     const ok = plain('button', 'Confirm', 'act small primary');
     ok.type = 'button';
-    ok.addEventListener('click', () => { setRow(index, false); decide('confirm'); });
+    ok.addEventListener('click', () => { blurActive(); ctl.decide('confirm', undefined, index); });
     const skip = plain('button', 'Skip', 'act small');
     skip.type = 'button';
-    skip.addEventListener('click', () => { setRow(index, false); decide('skip'); });
+    skip.addEventListener('click', () => { blurActive(); ctl.decide('skip', undefined, index); });
     const status = plain('span', '', 'rstatus');
     actions.append(ok, skip, status);
     li.append(qline, jev, plain('span', 'Correct to:', 'meta'), chips, actions);
-    li.addEventListener('click', (ev) => { if (ev.target === li) setRow(index, false); });
-    Object.assign(r, { node: li, chips: chipNodes, status: status, picked: null });
+    li.addEventListener('click', (ev) => { if (ev.target === li) ctl.setRow(index, false); });
+    rowNodes[index] = { li: li, chips: chipNodes, status: status };
     return li;
   }
 
   function renderAd() {
-    const ad = state.ad;
-    setProgress();
+    const a = ctl.state, ad = a.ad;
+    hide('done');
+    unhide('adview');
+    blurActive();
     const full = ad.full_ad || {};
     $('adwho').textContent = full.brand || '';
     $('adwhat').replaceChildren(text('span', full.platform || ''), plain('span', ' · '), text('span', full.format || ''));
     renderFullAd($('adfull'), ad.full_ad);
-    $('prev-ad').disabled = state.pos === 0;
-    $('next-ad').textContent = state.pos + 1 >= state.queue.length ? 'Finish (J)' : 'Next ad (J)';
+    $('prev-ad').disabled = a.pos === 0;
+    $('next-ad').textContent = a.pos + 1 >= a.queue.length ? 'Finish (J)' : 'Next ad (J)';
     const groups = $('groups');
     groups.replaceChildren();
-    state.rows = [];
+    rowNodes.length = 0;
+    let index = 0;
     for (const g of ad.groups) {
       const box = document.createElement('div');
       box.className = 'group';
@@ -563,106 +696,28 @@ li.row.done { opacity: .7; }
       box.append(seen);
       const ul = document.createElement('ul');
       ul.className = 'rows';
-      for (const r of g.rows) {
-        r.group = g;
-        ul.append(buildRow(r, state.rows.length));
-        state.rows.push(r);
-      }
+      for (const r of g.rows) ul.append(buildRow(r, index++));
       box.append(ul);
       groups.append(box);
     }
-    state.row = 0;
-    const first = nextUntouched(-1);
-    state.rows.forEach((_, i) => paintRow(i));
-    setRow(first < 0 ? 0 : first, false);
-    $('confirm-all').disabled = nextUntouched(-1) < 0;
+    a.rows.forEach((_, i) => paintRow(i));
+    $('confirm-all').disabled = !a.rows.some((x) => x.session_decision == null);
     window.scrollTo(0, 0);
   }
 
-  async function loadAd(pos) {
-    if (pos >= state.queue.length) {
+  const ctl = adController(api, {
+    render: renderAd,
+    paintRow: paintRow,
+    scrollToRow: (i) => { if (rowNodes[i]) rowNodes[i].li.scrollIntoView({ block: 'nearest' }); },
+    progress: setProgress,
+    status: setStatus,
+    finished: () => {
+      $('groups').replaceChildren();
+      rowNodes.length = 0;
       hide('adview');
       unhide('done');
-      state.pos = state.queue.length;
-      setProgress();
-      return;
-    }
-    hide('done');
-    unhide('adview');
-    state.pos = Math.max(0, pos);
-    try {
-      state.ad = await api('/api/ad/' + state.pos);
-    } catch (e) {
-      setStatus('Could not load this ad: ' + e.message, true);
-      return;
-    }
-    if (document.activeElement && typeof document.activeElement.blur === 'function') document.activeElement.blur();
-    renderAd();
-  }
-
-  async function post(row, decision, picked) {
-    const body = { judgment_id: row.judgment_id, decision: decision };
-    if (decision === 'correct') {
-      const c = {};
-      c[row.type] = picked;
-      body.corrected_answer = c;
-    }
-    await api('/api/review', body);
-    noteReviewed(row.session_decision);
-    row.session_decision = decision;
-    row.picked = decision === 'correct' ? picked : null;
-  }
-
-  async function decide(decision, picked) {
-    const i = state.row;
-    const row = state.rows[i];
-    if (!row || state.busy) return;
-    state.busy = true;
-    try {
-      await post(row, decision, picked);
-      setStatus('Saved: ' + decisionText(row).toLowerCase() + '.');
-      // A clicked chip or button keeps focus; drop it so the next Enter confirms the new row.
-      if (document.activeElement && typeof document.activeElement.blur === 'function') document.activeElement.blur();
-      paintRow(i);
-      setProgress();
-      const next = nextUntouched(i);
-      if (next >= 0) setRow(next, true);
-      else setStatus('Every row on this ad is reviewed. Press J for the next ad.');
-      $('confirm-all').disabled = nextUntouched(-1) < 0;
-    } catch (e) {
-      setStatus('Not saved: ' + e.message, true);
-    } finally {
-      state.busy = false;
-    }
-  }
-
-  function pick(k) {
-    const row = state.rows[state.row];
-    if (!row || k >= row.options.length) return;
-    const key = row.options[k].key;
-    if (same(key, row.answer.label)) decide('confirm');
-    else decide('correct', key);
-  }
-
-  async function confirmAll() {
-    if (!state.ad || state.busy) return;
-    state.busy = true;
-    try {
-      const res = await api('/api/confirm-all', { index: state.pos });
-      const done = new Set(res.confirmed);
-      for (const r of state.rows) {
-        if (done.has(r.judgment_id)) { noteReviewed(r.session_decision); r.session_decision = 'confirm'; }
-      }
-      state.rows.forEach((_, i) => paintRow(i));
-      setStatus('Confirmed ' + done.size + ' remaining answer' + (done.size === 1 ? '' : 's') + '.');
-      state.busy = false;
-      await loadAd(state.pos + 1);
-    } catch (e) {
-      setStatus('Not saved: ' + e.message, true);
-    } finally {
-      state.busy = false;
-    }
-  }
+    },
+  });
 
   // ---------------------------------------------------------------------------------------
   // Wiring
@@ -671,35 +726,25 @@ li.row.done { opacity: .7; }
   $('confirm').addEventListener('click', () => submitCard('confirm'));
   $('correct').addEventListener('click', () => submitCard('correct'));
   $('skip').addEventListener('click', () => submitCard('skip'));
-  $('confirm-all').addEventListener('click', confirmAll);
-  $('prev-ad').addEventListener('click', () => { if (!state.busy && state.pos > 0) loadAd(state.pos - 1); });
-  $('next-ad').addEventListener('click', () => { if (!state.busy) loadAd(state.pos + 1); });
+  $('confirm-all').addEventListener('click', () => { blurActive(); ctl.confirmAll(); });
+  $('prev-ad').addEventListener('click', () => { blurActive(); ctl.action('prev-ad'); });
+  $('next-ad').addEventListener('click', () => { blurActive(); ctl.action('next-ad'); });
 
   document.addEventListener('keydown', (ev) => {
     const tag = ev.target && ev.target.tagName;
     if (tag === 'TEXTAREA' || tag === 'INPUT') {
       if (ev.key === 'Escape') ev.target.blur();
-      else if (state.mode === 'cards' && ev.key === 'Enter' && (ev.metaKey || ev.ctrlKey)) { ev.preventDefault(); enterCard(); }
+      else if (state.mode === 'cards' && !ev.isComposing && ev.key === 'Enter' && (ev.metaKey || ev.ctrlKey)) { ev.preventDefault(); enterCard(); }
       return;
     }
     const action = keyAction(state.mode, ev);
     if (!action) return;
     ev.preventDefault();
-    if (action.startsWith('pick:')) {
-      const k = Number(action.slice(5));
-      if (state.mode === 'cards') select(k); else pick(k);
-    } else if (state.mode === 'cards') {
-      if (action === 'enter') enterCard();
-      else if (action === 'skip') submitCard('skip');
-      else if (action === 'note') $('note').focus();
-    } else if (!state.busy) {
-      if (action === 'confirm') decide('confirm');
-      else if (action === 'skip') decide('skip');
-      else if (action === 'next-row') setRow(state.row + 1, true);
-      else if (action === 'prev-row') setRow(state.row - 1, true);
-      else if (action === 'next-ad') loadAd(state.pos + 1);
-      else if (action === 'prev-ad' && state.pos > 0) loadAd(state.pos - 1);
-    }
+    if (state.mode === 'ads') { ctl.action(action); return; }
+    if (action.startsWith('pick:')) select(Number(action.slice(5)));
+    else if (action === 'enter') enterCard();
+    else if (action === 'skip') submitCard('skip');
+    else if (action === 'note') $('note').focus();
   });
 
   (async function start() {
@@ -708,14 +753,18 @@ li.row.done { opacity: .7; }
       const session = await api('/api/session');
       $('reviewer').textContent = session.reviewer;
       state.mode = session.mode === 'cards' ? 'cards' : 'ads';
-      state.queue = session.queue;
-      state.total = session.total;
-      state.reviewed = session.reviewed;
       unhide(state.mode === 'ads' ? 'keys-ads' : 'keys-cards');
-      if (!state.queue.length) { unhide('empty'); setProgress(); return; }
+      if (!session.queue.length) {
+        unhide('empty');
+        $('progress').textContent = '0 answers to review';
+        return;
+      }
       if (state.mode === 'ads') {
-        await loadAd(0);
+        await ctl.start(session);
       } else {
+        state.queue = session.queue;
+        state.total = session.total;
+        state.reviewed = session.reviewed;
         unhide('ad', 'judgment', 'review');
         await loadCard();
       }
