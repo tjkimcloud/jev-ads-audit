@@ -1,7 +1,8 @@
-"""Command line: `adsaudit [-w WORKSPACE] {init,status,estimate,run,import-csv,review,eval,export}`.
+"""Command line: `adsaudit [-w WORKSPACE] {init,status,estimate,run,import-csv,review,eval,search,export}`.
 
 Exit codes: 0 ok, 1 internal failure (e.g. a migration could not be applied), 2 something the
-user can fix (bad config, missing workspace, foreign database, bad arguments).
+user can fix (bad config, missing workspace, foreign database, bad arguments), 3 `search`
+finished but is incomplete (more than 20% of its candidates could not be checked by Jev).
 """
 
 from __future__ import annotations
@@ -30,11 +31,21 @@ from adsaudit.ops.status import build_status
 from adsaudit.packs import HOOK_CANDIDATE_ID, load_packs
 from adsaudit.paths import WorkspacePaths, resolve_workspace
 from adsaudit.review.server import serve
+from adsaudit.search.report import (
+    ANGLE_KINDS,
+    DISTRIBUTION_QUESTIONS,
+    brand_text,
+    failure_text,
+    relevance_text,
+    unused_text,
+)
+from adsaudit.search.run import SearchOptions, run_search
 from adsaudit.sources.csv_import import csv_to_raw
 from adsaudit.stages.eval import run_eval
 from adsaudit.stages.runner import RunOptions, parse_stages, requests_for_eval, run_pipeline
 
 TEMPLATE_PACKAGE = "adsaudit.templates"
+SEARCH_INCOMPLETE = 3  # exit code: search finished, but too many candidates failed
 DEMO_RAW = "demo_raw"  # synthetic Acme raw ads, a copy of examples/acme/raw
 _WORKSPACE_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
 _WINDOWS_RESERVED = {"con", "prn", "aux", "nul", *(f"com{i}" for i in range(1, 10)), *(f"lpt{i}" for i in range(1, 10))}
@@ -331,6 +342,64 @@ def cmd_eval(args: argparse.Namespace, out: Console) -> int:
     return 0
 
 
+def cmd_search(args: argparse.Namespace, out: Console) -> int:
+    paths, ws = _load(args)
+    opts = SearchOptions(
+        query=args.query,
+        brand=args.brand,
+        platform=args.platform,
+        limit=args.limit,
+        min_relevance=args.min_relevance,
+        competitors_only=args.competitors_only,
+        no_jev=args.no_jev,
+        yes=args.yes,
+    )
+    result = run_search(paths, ws, opts, confirm=_ask, out=lambda line: _say(out, line))
+
+    _say(out, f"Search {result.query!r}: {result.mode_text}. Filters: {result.filters_text}.")
+    if result.shown:
+        table = Table(title=_safe(f"Matches (showing {len(result.shown)} of {len(result.matches)})"))
+        for col in ("#", "Brand", "Platform", "Relevance", "Role", "Hook", "Offer", "Link"):
+            table.add_column(col, justify="right" if col in ("#", "Relevance") else "left")
+        for m in result.shown:
+            _row(table, m.rank, brand_text(m), m.unit.platform, relevance_text(m), m.role or "-", m.hook,
+                 m.angle("offer_type"), m.unit.link)
+        out.print(table)
+    else:
+        out.print("No matching ads.")
+        if result.closest:
+            closest = Table(title="Closest ads (below the threshold)")
+            for col in ("#", "Brand", "Platform", "Relevance", "Role", "Hook", "Link"):
+                closest.add_column(col, justify="right" if col in ("#", "Relevance") else "left")
+            for m in result.closest:
+                _row(closest, m.rank, brand_text(m), m.unit.platform, relevance_text(m), m.role or "-", m.hook,
+                     m.unit.link)
+            out.print(closest)
+
+    s = result.summary
+    out.print("Angle summary")
+    _say(out, "  Matches by brand: " + (", ".join(f"{b} {n}" for b, n in s.by_brand) or "none"))
+    _say(out, f"  Competitor matches: {s.competitor_matches} ({s.judged_competitor_matches} judged)")
+    for qid in DISTRIBUTION_QUESTIONS:
+        _say(out, f"  {qid}: " + (", ".join(f"{v} {n}" for v, n in s.distributions[qid]) or "no data"))
+    for kind in ANGLE_KINDS:
+        _say(out, f"  Unused {kind}s: {unused_text(s.unused[kind])}")
+    _say(out, f"Cost ${result.cost_usd:.4f} ({result.calls} calls, {result.cache_hits} cache hits)")
+    _say(out, f"Report: {result.md_path}")
+    _say(out, f"CSV: {result.csv_path}")
+    if result.incomplete:
+        _say(out, f"warning: {failure_text(result)}")
+        return SEARCH_INCOMPLETE
+    return 0
+
+
+def _relevance(text: str) -> float:
+    try:
+        return float(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"{text!r} is not a number") from None
+
+
 def _positive_int(text: str) -> int:
     try:
         value = int(text)
@@ -411,6 +480,28 @@ def build_parser() -> argparse.ArgumentParser:
     p_eval.add_argument("--repeat", type=int, default=0, metavar="N", help="re-judge N units to measure repeatability")
     p_eval.add_argument("--yes", action="store_true", help="confirm the paid calls --repeat makes")
     p_eval.set_defaults(func=cmd_eval)
+
+    p_search = sub.add_parser(
+        "search",
+        help="find competitor ads that use or are about a topic, with their angles",
+        description="Find the ads that use or are about QUERY (synonyms and paraphrases included: Jev checks "
+        "each candidate) and summarize their angles: what's crowded and which promises and pains no "
+        "competitor uses. Writes reports/search-<query>-<UTC time>.md and .csv. Repeat searches are "
+        "answered from the cache for free. Asks before spending above budgets.confirm_above_usd (skip with --yes). "
+        "Exits 3 when more than 20% of the candidates could not be checked (the result is incomplete).",
+    )
+    p_search.add_argument("query", metavar="QUERY", help='the topic, e.g. "credit limits"')
+    p_search.add_argument("--brand", metavar="NAME", help="only this brand's ads")
+    p_search.add_argument("--platform", metavar="P", help="only this platform (linkedin, meta, google, chatgpt)")
+    p_search.add_argument("--limit", type=_positive_int, default=20, metavar="N", help="show the top N matches (default 20)")
+    p_search.add_argument(
+        "--min-relevance", type=_relevance, default=0.5, metavar="X",
+        help="lowest Jev relevance (0-1) that counts as a match (default 0.5)",
+    )
+    p_search.add_argument("--competitors-only", action="store_true", help="leave out the subject brand's own ads")
+    p_search.add_argument("--no-jev", action="store_true", help="keyword matching only: free, works offline")
+    p_search.add_argument("--yes", action="store_true", help="don't ask before spending")
+    p_search.set_defaults(func=cmd_search)
 
     p_export = sub.add_parser(
         "export",

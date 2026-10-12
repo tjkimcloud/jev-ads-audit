@@ -3,7 +3,8 @@
 `run_pipeline` starts a `competitor` run whose manifest records the stages, the pack version, the
 Jev model and the providers map, then runs the requested stages in STAGES order:
 
-  normalize  raw JSON files in `raw_dir` -> advertisers, ads, variants, assets
+  normalize  raw JSON files in `raw_dir` -> advertisers, ads, variants, assets (then the search
+             text index is rebuilt, see adsaudit.search.index)
   elements   current variants -> element rows
   judge      pending elements -> Jev judgments
 
@@ -30,6 +31,7 @@ from adsaudit.ops.estimate import HEADROOM
 from adsaudit.ops.manifest import finish_run, start_run
 from adsaudit.packs import HOOK_CANDIDATE_ID, ResolvedPacks, build_requests, load_packs
 from adsaudit.paths import WorkspacePaths
+from adsaudit.search.index import refresh_text_index
 from adsaudit.stages.elements import build_elements
 from adsaudit.stages.judge import judge
 from adsaudit.stages.normalize import normalize
@@ -101,6 +103,7 @@ def run_pipeline(
             for stage in opts.stages:
                 if stage == "normalize":
                     out(describe(stage, normalize(conn, ws, raw_dir, run_id, ws_root=paths.root)))
+                    refresh_text_index(conn)  # keep `adsaudit search` in step with the new copy
                 elif stage == "elements":
                     out(describe(stage, build_elements(conn, ws, run_id, ws_root=paths.root)))
                 else:
