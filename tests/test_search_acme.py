@@ -94,7 +94,7 @@ def test_search_end_to_end_on_the_acme_demo(capsys, ws, jev):
         search = conn.execute("SELECT * FROM searches").fetchone()
         results = conn.execute(
             "SELECT r.*, a.brand FROM search_results r JOIN variants v ON v.variant_id = r.unit_id "
-            "JOIN ads a ON a.record_id = v.record_id ORDER BY r.rank"
+            "JOIN ads a ON a.record_id = v.record_id WHERE r.matched = 1 ORDER BY r.rank"
         ).fetchall()
         run = conn.execute("SELECT * FROM runs WHERE run_id = ?", (search["run_id"],)).fetchone()
         cost = conn.execute("SELECT TOTAL(estimated_usd) FROM costs WHERE run_id = ?", (search["run_id"],)).fetchone()[0]
@@ -109,7 +109,7 @@ def test_search_end_to_end_on_the_acme_demo(capsys, ws, jev):
     report = Path(next(line for line in out.splitlines() if line.startswith("Report: ")).removeprefix("Report: "))
     md = report.read_text(encoding="utf-8")
     assert "# Ad search: credit limits" in md
-    assert "Acme Data (you)" in md and "Initech Intel" in md
+    assert "Acme Data \\(you\\)" in md and "Initech Intel" in md
     # The judge stage ran, so competitor matches carry angles (FakeJev picks each first option).
     assert "save_time" in md and "| not judged |" not in md
     assert "every option is used" in md  # FakeJev says yes (0.7) to every promises_present option
@@ -143,5 +143,5 @@ def test_text_index_is_refreshed_after_a_second_normalize(capsys, ws, jev, tmp_p
     assert "Text index refreshed" not in out  # normalize already rebuilt it
     assert "linkedin" in out and "Globex Leads" in out
     with closing(_db(ws)) as conn:
-        units = [r[0] for r in conn.execute("SELECT unit_id FROM search_results")]
+        units = [r[0] for r in conn.execute("SELECT unit_id FROM search_results WHERE matched = 1")]
     assert units == ["linkedin:700009999#v0"]

@@ -9,13 +9,15 @@ Angle summary (computed in code, never by Jev):
   - distributions of main_promise, primary_pain, offer_type and proof_in_copy over the judged
     competitor matches;
   - unused angles: the promise and pain options of the loaded packs (fallbacks such as other and
-    unclear left out) that no judged competitor match expresses. An ad expresses an option when
-    its promises_present.<option> / pains_present.<option> noul is above 0.5; for an ad without
-    those nouls, its main_promise / primary_pain choice counts instead. With no judged competitor
+    unclear left out) that no judged competitor match expresses. An ad expresses its
+    main_promise / primary_pain choice, plus every option whose promises_present.<option> /
+    pains_present.<option> noul is above 0.5. With no judged competitor
     match the unused angles are unknown (None), not "everything".
 
 Files: <ws_root>/reports/search-<slug>-<UTC timestamp>.md and .csv (same stem). Markdown cells go
-through eval's md_cell; CSV cells through the export's formula guard.
+through eval's md_cell plus escaping of [ ] ( ) ! and backticks (so ad copy can't become a link,
+an image that a viewer loads from a remote server, or code); CSV cells through the export's
+formula guard. When nothing matched, the report lists the closest ads instead.
 """
 
 from __future__ import annotations
@@ -167,12 +169,13 @@ def summarize(matches: list[Match], resolved: ResolvedPacks | None) -> AngleSumm
         expressed: set[str] = set()
         informed = False
         for m in judged:
+            # The primary choice always counts; per-option nouls above the threshold add to it.
+            if m.angles.get(choice_qid):
+                informed = True
+                expressed.add(m.angles[choice_qid])
             if m.present[kind]:
                 informed = True
                 expressed |= {o for o, p in m.present[kind].items() if p > PRESENT_THRESHOLD}
-            elif m.angles.get(choice_qid):
-                informed = True
-                expressed.add(m.angles[choice_qid])
         unused[kind] = [o for o in options if o not in expressed] if options is not None and informed else None
     return AngleSummary(
         by_brand=_sorted_counts(Counter(m.unit.brand for m in matches)),
@@ -223,18 +226,26 @@ def _csv_row(m: Match) -> list:
     ]
 
 
+_MD_LINK_CHARS = re.compile(r"([\[\]()!`])")
+
+
+def cell(value: object) -> str:
+    """md_cell, plus backslash-escaped [ ] ( ) ! and backticks: no links, images or code from ad copy."""
+    return _MD_LINK_CHARS.sub(r"\\\1", md_cell(value))
+
+
 def _md_row(*cells: object) -> str:
-    return "| " + " | ".join(md_cell(c) for c in cells) + " |"
+    return "| " + " | ".join(cell(c) for c in cells) + " |"
 
 
 def _md(outcome) -> str:
     s: AngleSummary = outcome.summary
     lines = [
-        f"# Ad search: {md_cell(outcome.query)}",
+        f"# Ad search: {cell(outcome.query)}",
         "",
-        f"- Workspace: {md_cell(outcome.workspace)}; run {md_cell(outcome.run_id)}; search {md_cell(outcome.search_id)}",
-        f"- Filters: {md_cell(outcome.filters_text)}",
-        f"- Candidates: {md_cell(outcome.mode_text)}",
+        f"- Workspace: {cell(outcome.workspace)}; run {cell(outcome.run_id)}; search {cell(outcome.search_id)}",
+        f"- Filters: {cell(outcome.filters_text)}",
+        f"- Candidates: {cell(outcome.mode_text)}",
         f"- Jev: {outcome.calls} calls, {outcome.cache_hits} cache hits, {outcome.failed} failed, ${outcome.cost_usd:.4f}",
         "",
         f"## Matches (showing {len(outcome.shown)} of {len(outcome.matches)})",
@@ -252,6 +263,15 @@ def _md(outcome) -> str:
             ))
     else:
         lines.append("No matching ads.")
+        if outcome.closest:
+            lines += ["", "### Closest ads (below the threshold)", ""]
+            lines.append(_md_row("#", "Brand", "Platform", "Relevance", "Role", "Hook", "Link"))
+            lines.append("|" + " --- |" * 7)
+            for m in outcome.closest:
+                lines.append(_md_row(m.rank, brand_text(m), m.unit.platform, relevance_text(m), m.role or "-",
+                                     m.hook, m.unit.link))
+    if outcome.incomplete:
+        lines += ["", f"**Incomplete:** {cell(failure_text(outcome))}"]
     lines += ["", "## Angle summary", "", "### Matches by brand", ""]
     if s.by_brand:
         lines += [_md_row("Brand", "Matches"), "| --- | --- |"]
@@ -274,9 +294,16 @@ def _md(outcome) -> str:
             lines.append("No data.")
     lines += ["", "### Unused angles", ""]
     for kind in ANGLE_KINDS:
-        lines.append(f"- {kind.capitalize()}s no matching competitor ad expresses: {md_cell(unused_text(s.unused[kind]))}")
+        lines.append(f"- {kind.capitalize()}s no matching competitor ad expresses: {cell(unused_text(s.unused[kind]))}")
     lines.append("")
     return "\n".join(lines)
+
+
+def failure_text(outcome) -> str:
+    return (
+        f"{outcome.failed} of {outcome.candidates} candidates could not be checked by Jev, so this result is "
+        "incomplete; rerun the search to retry them (answers already received come from the cache)."
+    )
 
 
 def unused_text(unused: list[str] | None) -> str:

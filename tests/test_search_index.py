@@ -76,6 +76,13 @@ def test_query_terms_drop_stopwords_but_keep_a_lone_stopword():
     assert query_terms("Credit CREDIT credit") == ["credit"]
 
 
+def test_query_terms_are_normalised_before_tokenising():
+    # Decomposed accents and dotted capitals stay one word instead of splitting into fragments.
+    assert query_terms("cre\u0301dit li\u0301mits") == ["credit", "limits"]
+    assert query_terms("\u0130stanbul") == ["istanbul"]
+    assert query_terms("\uff23\uff52\uff45\uff44\uff49\uff54") == ["credit"]  # fullwidth
+
+
 def test_expression_shape_quotes_every_term_with_prefix_and_a_phrase():
     assert fts_expression("credit limits") == '"credit limits" OR "credit"* OR "limits"*'
     assert fts_expression("credit") == '"credit"*'

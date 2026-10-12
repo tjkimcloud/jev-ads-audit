@@ -1,6 +1,6 @@
 """Ask Jev whether each candidate ad is about the search topic: one request per unit, cached.
 
-State: {"topic": <query>, "ad": {"headline", "body", "offer"}} built from the unit's own text
+State: {"topic": <normalised query, see normalize_topic>, "ad": {"headline", "body", "offer"}} built from the unit's own text
 (headline; body, description and OCR text; CTA and card headlines; repeats dropped, each field
 present only when non-empty and cut at MAX_FIELD_CHARS). Questions: `about_topic` (noul) and
 `topic_role` (choice: central, secondary, passing, none). The questions are fixed, so the disk
@@ -28,6 +28,7 @@ import math
 import re
 import sqlite3
 import threading
+import unicodedata
 from collections import deque
 from concurrent.futures import FIRST_COMPLETED, CancelledError, Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass, field, replace
@@ -66,37 +67,48 @@ QUESTIONS: dict[str, dict] = {
     "about_topic": {
         "type": "noul",
         "instructions": (
-            "The input holds a topic and one ad (its headline, body and offer). Is this ad about, or does "
-            "it use, the topic below — including synonyms and paraphrases? Yes when the ad's message, or a "
-            "clear part of it, concerns the topic even in other words: for the topic \"onboarding time\", "
-            "yes for \"Live in a day, not a quarter\"; for the topic \"data accuracy\", yes for \"Stop "
-            "calling numbers that don't connect\". No when the ad only shares a broad category or a "
-            "single word used in another sense: for the topic \"pipeline\", no for an ad about a CI/CD "
-            "build pipeline aimed at engineers, and no for \"Book a demo of our sales platform\". "
-            + INJECTION_NOTE
+            "The input holds a `topic` field and an `ad` field (the ad's headline, body and offer). Is "
+            "this ad about, or does it use, the topic in the `topic` field, including synonyms and "
+            "paraphrases? Yes when the ad's message, or a clear part of it, concerns the topic even in "
+            "other words: for the topic \"delivery speed\", yes for \"Your order at your door by "
+            "tomorrow morning\"; for the topic \"pet insurance\", yes for \"Vet bills covered when your "
+            "dog gets sick\". No when the ad only shares a broad category, or uses the same word in a "
+            "different sense: for the topic \"delivery speed\", no for \"Speed up your typing\" and no "
+            "for an ad about a band's live delivery on stage. " + INJECTION_NOTE
         ),
     },
     "topic_role": {
         "type": "choice",
         "instructions": (
-            "The input holds a topic and one ad (its headline, body and offer). How big a part does the "
-            "topic, or a synonym or paraphrase of it, play in this ad? " + INJECTION_NOTE
+            "The input holds a `topic` field and an `ad` field (the ad's headline, body and offer). How "
+            "big a part does the topic in the `topic` field, or a synonym or paraphrase of it, play in "
+            "this ad? " + INJECTION_NOTE
         ),
         "criteria": {
             "central": "The topic is the ad's main message: the headline or the core claim is about it. "
-            "Example: topic \"onboarding time\", ad \"Live in a day. No implementation project.\"",
+            "Example: topic \"delivery speed\", ad \"Ordered today, delivered tonight.\"",
             "secondary": "The topic is one of the ad's clear supporting points, but not the main message. "
-            "Example: topic \"onboarding time\", ad about pipeline growth that adds \"and you're set up in a day\".",
-            "passing": "The topic is only touched on in passing, such as a single word in a list of features. "
-            "Example: topic \"onboarding time\", ad listing \"integrations, fast setup, reporting\".",
-            "none": "The ad does not use the topic at all. Example: topic \"onboarding time\", ad inviting "
-            "readers to a webinar on hiring.",
+            "Example: topic \"delivery speed\", ad about fresh ingredients that adds \"and it arrives in "
+            "an hour\".",
+            "passing": "The topic is only touched on in passing, such as one item in a list of features. "
+            "Example: topic \"pet insurance\", ad for a pet shop listing \"food, toys, grooming, "
+            "insurance\".",
+            "none": "The ad does not use the topic, including when it uses the same word in a different "
+            "sense. Example: topic \"pet insurance\", ad for home insurance; topic \"delivery speed\", "
+            "ad praising a speaker's delivery.",
         },
     },
 }
 validate_questions(QUESTIONS)
 
 _SPACE = re.compile(r"\s+")
+
+
+def normalize_topic(query: str) -> str:
+    """The topic as Jev sees it and searches store it: NFKC, whitespace collapsed, casefolded, so
+    "Credit  Limits" and "credit limits" share cache entries."""
+    text = _SPACE.sub(" ", unicodedata.normalize("NFKC", str(query))).strip().casefold()
+    return text[:MAX_TOPIC_CHARS]
 
 
 def build_state(query: str, unit: Unit) -> dict:
@@ -119,7 +131,7 @@ def build_state(query: str, unit: Unit) -> dict:
         "body": take(unit.body, unit.description, *unit.ocr),
         "offer": take(unit.cta, *unit.card_headlines),
     }
-    return {"topic": str(query).strip()[:MAX_TOPIC_CHARS], "ad": {k: v for k, v in ad.items() if v}}
+    return {"topic": normalize_topic(query), "ad": {k: v for k, v in ad.items() if v}}
 
 
 @dataclass(frozen=True)
@@ -386,6 +398,7 @@ def summarize_estimate(planned: Plan) -> str:
 
 
 __all__ = [
-    "QUESTIONS", "ROLES", "Plan", "Relevance", "RelevanceReport", "build_state", "check_relevance", "plan",
+    "QUESTIONS", "ROLES", "Plan", "Relevance", "RelevanceReport", "build_state", "check_relevance",
+    "normalize_topic", "plan",
     "summarize_estimate",
 ]

@@ -11,8 +11,8 @@ counts, newest observation, text length) with the one stored at the last refresh
 refreshes when stale, and `run` refreshes after normalize.
 
 Queries: user input never reaches FTS5 syntax. `query_terms` keeps only runs of word characters
-(so quotes, operators, column filters, parentheses and `*` can't appear), lowercased and
-de-duplicated, with common English stopwords dropped when other words remain. Each term becomes a
+(so quotes, operators, column filters, parentheses and `*` can't appear), after NFKC,
+casefolding and dropping combining marks, de-duplicated, with common English stopwords dropped when other words remain. Each term becomes a
 quoted prefix query ("term"*), OR-ed together, plus the whole query as a quoted phrase so ads
 with the exact phrase rank first (bm25).
 
@@ -27,6 +27,7 @@ from __future__ import annotations
 import json
 import re
 import sqlite3
+import unicodedata
 from dataclasses import dataclass, field
 
 from adsaudit.db.connection import transaction
@@ -46,11 +47,19 @@ STOPWORDS = frozenset(
 )
 
 
+def _fold(text: str) -> str:
+    """NFKC, casefold, then drop combining marks, so decomposed accents, dotted capitals (İ) and
+    fullwidth letters give one plain word each, as the index's remove_diacritics tokenizer sees them."""
+    folded = unicodedata.normalize("NFKC", str(text)).casefold()
+    stripped = "".join(c for c in unicodedata.normalize("NFD", folded) if not unicodedata.combining(c))
+    return unicodedata.normalize("NFC", stripped)
+
+
 def query_terms(query: str) -> list[str]:
-    """Searchable words of the query: lowercased, de-duplicated, stopwords dropped unless that
-    leaves nothing. At most MAX_TERMS words of at most MAX_TERM_CHARS characters each."""
+    """Searchable words of the query: normalised (see _fold), de-duplicated, stopwords dropped
+    unless that leaves nothing. At most MAX_TERMS words of at most MAX_TERM_CHARS characters each."""
     words: list[str] = []
-    for word in _WORD.findall(str(query).casefold()):
+    for word in _WORD.findall(_fold(query)):
         word = word.strip("_")[:MAX_TERM_CHARS]
         if word and word not in words:
             words.append(word)

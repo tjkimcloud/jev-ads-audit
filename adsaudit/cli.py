@@ -1,7 +1,8 @@
 """Command line: `adsaudit [-w WORKSPACE] {init,status,estimate,run,import-csv,review,eval,search,export}`.
 
 Exit codes: 0 ok, 1 internal failure (e.g. a migration could not be applied), 2 something the
-user can fix (bad config, missing workspace, foreign database, bad arguments).
+user can fix (bad config, missing workspace, foreign database, bad arguments), 3 `search`
+finished but is incomplete (more than 20% of its candidates could not be checked by Jev).
 """
 
 from __future__ import annotations
@@ -30,13 +31,21 @@ from adsaudit.ops.status import build_status
 from adsaudit.packs import HOOK_CANDIDATE_ID, load_packs
 from adsaudit.paths import WorkspacePaths, resolve_workspace
 from adsaudit.review.server import serve
-from adsaudit.search.report import ANGLE_KINDS, DISTRIBUTION_QUESTIONS, brand_text, relevance_text, unused_text
+from adsaudit.search.report import (
+    ANGLE_KINDS,
+    DISTRIBUTION_QUESTIONS,
+    brand_text,
+    failure_text,
+    relevance_text,
+    unused_text,
+)
 from adsaudit.search.run import SearchOptions, run_search
 from adsaudit.sources.csv_import import csv_to_raw
 from adsaudit.stages.eval import run_eval
 from adsaudit.stages.runner import RunOptions, parse_stages, requests_for_eval, run_pipeline
 
 TEMPLATE_PACKAGE = "adsaudit.templates"
+SEARCH_INCOMPLETE = 3  # exit code: search finished, but too many candidates failed
 DEMO_RAW = "demo_raw"  # synthetic Acme raw ads, a copy of examples/acme/raw
 _WORKSPACE_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
 _WINDOWS_RESERVED = {"con", "prn", "aux", "nul", *(f"com{i}" for i in range(1, 10)), *(f"lpt{i}" for i in range(1, 10))}
@@ -358,6 +367,14 @@ def cmd_search(args: argparse.Namespace, out: Console) -> int:
         out.print(table)
     else:
         out.print("No matching ads.")
+        if result.closest:
+            closest = Table(title="Closest ads (below the threshold)")
+            for col in ("#", "Brand", "Platform", "Relevance", "Role", "Hook", "Link"):
+                closest.add_column(col, justify="right" if col in ("#", "Relevance") else "left")
+            for m in result.closest:
+                _row(closest, m.rank, brand_text(m), m.unit.platform, relevance_text(m), m.role or "-", m.hook,
+                     m.unit.link)
+            out.print(closest)
 
     s = result.summary
     out.print("Angle summary")
@@ -370,6 +387,9 @@ def cmd_search(args: argparse.Namespace, out: Console) -> int:
     _say(out, f"Cost ${result.cost_usd:.4f} ({result.calls} calls, {result.cache_hits} cache hits)")
     _say(out, f"Report: {result.md_path}")
     _say(out, f"CSV: {result.csv_path}")
+    if result.incomplete:
+        _say(out, f"warning: {failure_text(result)}")
+        return SEARCH_INCOMPLETE
     return 0
 
 
@@ -467,7 +487,8 @@ def build_parser() -> argparse.ArgumentParser:
         description="Find the ads that use or are about QUERY (synonyms and paraphrases included: Jev checks "
         "each candidate) and summarize their angles: what's crowded and which promises and pains no "
         "competitor uses. Writes reports/search-<query>-<UTC time>.md and .csv. Repeat searches are "
-        "answered from the cache for free. Asks before spending above budgets.confirm_above_usd (skip with --yes).",
+        "answered from the cache for free. Asks before spending above budgets.confirm_above_usd (skip with --yes). "
+        "Exits 3 when more than 20% of the candidates could not be checked (the result is incomplete).",
     )
     p_search.add_argument("query", metavar="QUERY", help='the topic, e.g. "credit limits"')
     p_search.add_argument("--brand", metavar="NAME", help="only this brand's ads")

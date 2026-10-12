@@ -12,7 +12,11 @@ Steps:
   4. Matches: relevance >= min_relevance and role != none, ranked by relevance, then role
      (central > secondary > passing), then unit id. Attach angles, summarize, write the report
      files and persist `searches` / `search_results` (every match; `limit` only caps what is
-     shown).
+     shown). Every other checked candidate is persisted too (matched = 0), and when nothing
+     matched the CLOSEST_N best of them are shown as "closest ads", so an empty result can be
+     checked. The topic is normalised first (relevance.normalize_topic) and stored that way.
+  5. If more than FAILED_SHARE_LIMIT of the candidates failed transiently, `incomplete` is set
+     (the CLI warns and exits 3).
 The run finishes succeeded, or failed on any error, a declined confirmation, or the spend cap
 (answers paid for so far stay cached, so a rerun pays only for the rest).
 """
@@ -34,10 +38,17 @@ from adsaudit.ops.manifest import finish_run, new_run_id, start_run, utc_now
 from adsaudit.packs import load_packs
 from adsaudit.paths import WorkspacePaths
 from adsaudit.search.index import ensure_text_index, fts_expression, load_units, select_candidates
-from adsaudit.search.relevance import ROLES, check_relevance, plan, summarize_estimate
+from adsaudit.search.relevance import ROLES, check_relevance, normalize_topic, plan, summarize_estimate
 from adsaudit.search.report import AngleSummary, Match, attach_angles, summarize, write_reports
 
 ROLE_ORDER = {role: i for i, role in enumerate(ROLES)}
+CLOSEST_N = 5
+FAILED_SHARE_LIMIT = 0.2
+
+
+def too_many_failures(failed: int, candidates: int) -> bool:
+    """More than FAILED_SHARE_LIMIT of the candidates couldn't be checked: the result is incomplete."""
+    return candidates > 0 and failed / candidates > FAILED_SHARE_LIMIT
 
 
 @dataclass(frozen=True)
@@ -66,6 +77,7 @@ class SearchOutcome:
     matches: list[Match]
     shown: list[Match]
     summary: AngleSummary
+    closest: list[Match] = field(default_factory=list)  # best non-matches, only when nothing matched
     calls: int = 0
     cache_hits: int = 0
     failed: int = 0
@@ -73,6 +85,10 @@ class SearchOutcome:
     md_path: Path | None = None
     csv_path: Path | None = None
     warnings: list[str] = field(default_factory=list)
+
+    @property
+    def incomplete(self) -> bool:
+        return too_many_failures(self.failed, self.candidates)
 
     @property
     def filters_text(self) -> str:
@@ -137,6 +153,7 @@ def run_search(
 ) -> SearchOutcome:
     """Run one search (see the module docstring). Raises UserError for anything the user can fix."""
     _check(opts)
+    topic = normalize_topic(opts.query)
     brand, platform = _brand(ws, opts.brand), _platform(ws, opts.platform)
     resolved = load_packs(ws.packs)
     filters = {
@@ -144,7 +161,7 @@ def run_search(
         "min_relevance": float(opts.min_relevance), "limit": opts.limit, "no_jev": opts.no_jev,
     }
     manifest = {
-        "command": "search", "query": opts.query, "filters": filters,
+        "command": "search", "query": topic, "query_as_typed": opts.query, "filters": filters,
         "model": None if opts.no_jev else _model(ws), "providers": dict(ws.providers),
         "pack_version": resolved.pack_version,
     }
@@ -153,23 +170,27 @@ def run_search(
         if ensure_text_index(conn):
             out("Text index refreshed.")
         units = load_units(conn, brand=brand, platform=platform, competitors_only=opts.competitors_only)
-        candidate_ids, mode = select_candidates(conn, opts.query, units, keyword_only=opts.no_jev)
+        candidate_ids, mode = select_candidates(conn, topic, units, keyword_only=opts.no_jev)
         with transaction(conn):
             run_id = start_run(conn, ws.name, "maintenance", manifest)
         status = "failed"
         try:
             outcome = SearchOutcome(
-                search_id=new_run_id(), run_id=run_id, workspace=ws.name, query=opts.query, filters=filters,
+                search_id=new_run_id(), run_id=run_id, workspace=ws.name, query=topic, filters=filters,
                 mode=mode, corpus=len(units), candidates=len(candidate_ids), matches=[], shown=[],
                 summary=summarize([], resolved),
             )
+            others: list[Match] = []
             if opts.no_jev:
                 matches = [Match(units[uid], None, None) for uid in candidate_ids]
             else:
-                matches = _relevance_matches(conn, ws, paths, opts, run_id, units, candidate_ids, outcome, confirm, out)
-            for rank, m in enumerate(matches, 1):
+                matches, others = _relevance_matches(
+                    conn, ws, paths, topic, opts, run_id, units, candidate_ids, outcome, confirm, out
+                )
+            for rank, m in enumerate(matches + others, 1):
                 m.rank = rank
-            attach_angles(conn, matches)
+            outcome.closest = [] if matches else others[:CLOSEST_N]
+            attach_angles(conn, matches + outcome.closest)
             outcome.matches = matches
             outcome.shown = matches[: opts.limit]
             outcome.summary = summarize(matches, resolved)
@@ -178,12 +199,14 @@ def run_search(
                 conn.execute(
                     "INSERT INTO searches (search_id, run_id, query, filters, created_at, candidates, matches, cost_usd) "
                     "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                    (outcome.search_id, run_id, opts.query, json.dumps(filters, sort_keys=True), utc_now(),
+                    (outcome.search_id, run_id, topic, json.dumps(filters, sort_keys=True), utc_now(),
                      outcome.candidates, len(matches), outcome.cost_usd),
                 )
                 conn.executemany(
-                    "INSERT INTO search_results (search_id, unit_id, relevance, role, rank) VALUES (?, ?, ?, ?, ?)",
-                    [(outcome.search_id, m.unit.unit_id, m.relevance, m.role, m.rank) for m in matches],
+                    "INSERT INTO search_results (search_id, unit_id, relevance, role, rank, matched) "
+                    "VALUES (?, ?, ?, ?, ?, ?)",
+                    [(outcome.search_id, m.unit.unit_id, m.relevance, m.role, m.rank, 1) for m in matches]
+                    + [(outcome.search_id, m.unit.unit_id, m.relevance, m.role, m.rank, 0) for m in others],
                 )
             status = "succeeded"
         finally:
@@ -192,8 +215,11 @@ def run_search(
     return outcome
 
 
-def _relevance_matches(conn, ws, paths, opts, run_id, units, candidate_ids, outcome, confirm, out) -> list[Match]:
-    planned = plan(ws, paths.root, opts.query, [units[uid] for uid in candidate_ids])
+def _relevance_matches(
+    conn, ws, paths, topic, opts, run_id, units, candidate_ids, outcome, confirm, out
+) -> tuple[list[Match], list[Match]]:
+    """(matches, every other checked candidate), each ranked."""
+    planned = plan(ws, paths.root, topic, [units[uid] for uid in candidate_ids])
     out(summarize_estimate(planned))
     gated = planned.est_usd * HEADROOM
     threshold = ws.budgets.confirm_above_usd
@@ -220,10 +246,8 @@ def _relevance_matches(conn, ws, paths, opts, run_id, units, candidate_ids, outc
         )
     if report.failed:
         out(f"warning: {report.failed} candidate(s) could not be checked and are left out (see run {run_id} failures).")
-    matches = [
-        Match(units[uid], r.p, r.role)
-        for uid, r in report.results.items()
-        if r.p >= opts.min_relevance and r.role != "none"
-    ]
-    matches.sort(key=lambda m: (-m.relevance, ROLE_ORDER[m.role], m.unit.unit_id))
-    return matches
+    checked = [Match(units[uid], r.p, r.role) for uid, r in report.results.items()]
+    checked.sort(key=lambda m: (-m.relevance, ROLE_ORDER[m.role], m.unit.unit_id))
+    matches = [m for m in checked if m.relevance >= opts.min_relevance and m.role != "none"]
+    others = [m for m in checked if not (m.relevance >= opts.min_relevance and m.role != "none")]
+    return matches, others
