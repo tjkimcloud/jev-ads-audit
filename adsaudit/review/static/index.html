@@ -10,31 +10,39 @@
 :root {
   --bg: #f7f7f5; --panel: #ffffff; --ink: #1d1d1b; --muted: #6b6b66; --line: #deddd8;
   --accent: #1f5fbf; --accent-ink: #ffffff; --ok: #1d7a46; --warn: #a3541b; --sel: #e6eefb;
+  --fix: #8a4b0f; --cur: #fffbe8;
 }
 @media (prefers-color-scheme: dark) {
   :root {
     --bg: #161615; --panel: #1f1f1d; --ink: #ecebe6; --muted: #a3a29b; --line: #3a3a36;
     --accent: #7aa7ee; --accent-ink: #10131a; --ok: #6cc795; --warn: #e3a06a; --sel: #23324a;
+    --fix: #e3a06a; --cur: #2a2818;
   }
 }
 * { box-sizing: border-box; }
 body { margin: 0; background: var(--bg); color: var(--ink);
   font: 15px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
-header { display: flex; flex-wrap: wrap; gap: 8px 20px; align-items: baseline;
+header { position: sticky; top: 0; z-index: 2; display: flex; flex-wrap: wrap; gap: 8px 20px; align-items: baseline;
   padding: 12px 20px; border-bottom: 1px solid var(--line); background: var(--panel); }
 header h1 { font-size: 16px; margin: 0; }
+#progress { font-variant-numeric: tabular-nums; font-weight: 600; color: var(--ink); }
 main { max-width: 980px; margin: 0 auto; padding: 16px; display: grid; gap: 16px;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
 @media (max-width: 760px) { main { grid-template-columns: minmax(0, 1fr); } }
 section { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 14px 16px; }
 h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 0 0 8px; }
+h3 { font-size: 14px; margin: 0 0 6px; }
 .u { unicode-bidi: isolate; white-space: pre-wrap; overflow-wrap: anywhere; }
 .muted { color: var(--muted); }
 .meta { font-size: 13px; color: var(--muted); }
+.label { font-size: 13px; font-weight: 600; margin: 0 0 6px; }
+.cut { color: var(--muted); font-style: italic; }
+.note-cut { font-size: 13px; color: var(--muted); margin: 6px 0 0; }
 dl { margin: 0; }
 dt { font-size: 12px; color: var(--muted); margin-top: 10px; }
 dt:first-child { margin-top: 0; }
 dd { margin: 2px 0 0; }
+dd dl { padding-left: 10px; border-left: 2px solid var(--line); }
 .question { font-size: 16px; font-weight: 600; margin: 0 0 4px; }
 .answer { font-size: 18px; font-weight: 600; margin: 4px 0 8px; }
 table { border-collapse: collapse; width: 100%; font-size: 14px; }
@@ -50,16 +58,44 @@ ol.opts .jev { margin-left: auto; font-size: 12px; color: var(--ok); white-space
 ol.opts .desc { display: block; font-size: 13px; color: var(--muted); }
 textarea { width: 100%; min-height: 60px; font: inherit; color: var(--ink); background: var(--bg);
   border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; margin-top: 10px; }
-.actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
-.actions button { font: inherit; padding: 7px 14px; border-radius: 6px; cursor: pointer;
+.actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; align-items: center; }
+button.act { font: inherit; padding: 7px 14px; border-radius: 6px; cursor: pointer;
   border: 1px solid var(--line); background: var(--panel); color: var(--ink); }
-.actions button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
-.actions button:disabled { opacity: .45; cursor: default; }
+button.act.small { padding: 3px 10px; font-size: 13px; }
+button.act.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+button.act:disabled { opacity: .45; cursor: default; }
 kbd { font: 12px ui-monospace, Menlo, monospace; border: 1px solid var(--line); border-radius: 3px; padding: 0 4px; }
-#status { min-height: 1.5em; margin-top: 8px; font-size: 14px; }
+#status { min-height: 1.5em; margin: 0; font-size: 14px; }
 #status.error { color: var(--warn); }
 .full { grid-column: 1 / -1; }
 .hidden { display: none; }
+details.fullad { margin-top: 10px; border-top: 1px solid var(--line); padding-top: 8px; }
+details.fullad summary { cursor: pointer; font-weight: 600; font-size: 14px; }
+details.fullad dl { margin-top: 8px; }
+details.fullad a { color: var(--accent); }
+/* ad view */
+.adhead { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; justify-content: space-between; }
+.adhead .who { font-weight: 600; }
+.group { margin-top: 14px; }
+.group > .seen { background: var(--bg); border-radius: 6px; padding: 8px 10px; margin-bottom: 8px; }
+ul.rows { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+li.row { border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; }
+li.row.current { border-color: var(--accent); background: var(--cur); }
+li.row.done { opacity: .7; }
+.row .qline { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; }
+.row .qtitle { font-weight: 600; }
+.row .jevline { margin: 2px 0 6px; }
+.row .jevans { font-weight: 600; }
+.chips { display: flex; flex-wrap: wrap; gap: 4px; }
+.chips button { font: inherit; font-size: 13px; padding: 2px 8px; border-radius: 12px; cursor: pointer;
+  border: 1px solid var(--line); background: var(--panel); color: var(--ink); }
+.chips button.isjev { border-color: var(--ok); }
+.chips button.picked { background: var(--sel); border-color: var(--accent); }
+.chips .num { color: var(--muted); font-variant-numeric: tabular-nums; margin-right: 4px; }
+.rstatus { font-size: 13px; font-weight: 600; }
+.rstatus.confirm { color: var(--ok); }
+.rstatus.correct { color: var(--fix); }
+.rstatus.skip { color: var(--muted); }
 </style>
 </head>
 <body>
@@ -67,16 +103,43 @@ kbd { font: 12px ui-monospace, Menlo, monospace; border: 1px solid var(--line); 
   <h1>adsaudit review</h1>
   <span class="meta">Reviewer: <span id="reviewer" class="u"></span></span>
   <span class="meta" id="progress"></span>
-  <span class="meta"><kbd>1</kbd>–<kbd>9</kbd> choose · <kbd>Enter</kbd> confirm or correct · <kbd>S</kbd> skip · <kbd>N</kbd> note</span>
+  <span class="meta hidden" id="keys-cards"><kbd>1</kbd>–<kbd>9</kbd> choose · <kbd>Enter</kbd> confirm or correct · <kbd>S</kbd> skip · <kbd>N</kbd> note</span>
+  <span class="meta hidden" id="keys-ads"><kbd>↑</kbd><kbd>↓</kbd> row · <kbd>Enter</kbd> confirm · <kbd>1</kbd>–<kbd>9</kbd> correct to · <kbd>S</kbd> skip · <kbd>J</kbd>/<kbd>K</kbd> next/previous ad</span>
 </header>
 <main>
   <section id="done" class="full hidden"><p>Queue finished. Close this tab and stop the server with Ctrl-C.</p></section>
-  <section id="ad">
+  <section id="empty" class="full hidden"><p>Nothing to review: every current judgment that matches this session's filters is already confirmed or corrected.</p></section>
+
+  <!-- ad view: one creative unit per screen -->
+  <section id="adview" class="full hidden">
+    <div class="adhead">
+      <span><span class="who" id="adwho"></span> <span class="meta" id="adwhat"></span></span>
+      <span class="actions">
+        <button id="prev-ad" class="act small" type="button">Previous ad (K)</button>
+        <button id="next-ad" class="act small" type="button">Next ad (J)</button>
+        <button id="confirm-all" class="act primary" type="button">Confirm all remaining on this ad</button>
+      </span>
+    </div>
+    <details class="fullad" id="adfull">
+      <summary>Full ad</summary>
+      <dl></dl>
+    </details>
+    <div id="groups"></div>
+  </section>
+
+  <!-- card mode: one judgment per screen -->
+  <section id="ad" class="hidden">
     <h2>What Jev saw</h2>
     <p class="meta" id="adinfo"></p>
+    <p class="label" id="elabel"></p>
     <dl id="payload"></dl>
+    <p class="note-cut hidden" id="cardcut"></p>
+    <details class="fullad" id="cardfull">
+      <summary>Full ad</summary>
+      <dl></dl>
+    </details>
   </section>
-  <section id="judgment">
+  <section id="judgment" class="hidden">
     <h2>Question</h2>
     <p class="question u" id="question"></p>
     <p class="meta u" id="qid"></p>
@@ -84,23 +147,52 @@ kbd { font: 12px ui-monospace, Menlo, monospace; border: 1px solid var(--line); 
     <p class="answer" id="answer"></p>
     <table><tbody id="top"></tbody></table>
   </section>
-  <section id="review" class="full">
+  <section id="review" class="full hidden">
     <h2>Your answer</h2>
     <ol class="opts" id="options"></ol>
     <textarea id="note" maxlength="2000" placeholder="Note (optional)"></textarea>
     <div class="actions">
-      <button id="confirm" class="primary" type="button">Confirm Jev (Enter)</button>
-      <button id="correct" type="button" disabled>Save correction (Enter)</button>
-      <button id="skip" type="button">Skip (S)</button>
+      <button id="confirm" class="act primary" type="button">Confirm Jev (Enter)</button>
+      <button id="correct" class="act" type="button" disabled>Save correction (Enter)</button>
+      <button id="skip" class="act" type="button">Skip (S)</button>
     </div>
-    <p id="status" role="status"></p>
   </section>
+  <section class="full"><p id="status" role="status"></p></section>
 </main>
 <script>
 'use strict';
 (function () {
   const TOKEN_HEADER = 'X-Adsaudit-Token';
   const $ = (id) => document.getElementById(id);
+  const CUT_NOTE = 'Jev saw only this opening: the text cut where the feed shows "…see more". Open Full ad for the rest.';
+
+  // BEGIN keyAction
+  // Pure: which action a key press means, or null to let the browser handle it. A focused
+  // control (a button other than a card-mode option, a link, the Full ad toggle) keeps Enter
+  // for its own click, so Enter never confirms from it.
+  function keyAction(mode, ev) {
+    if (ev.isComposing || ev.metaKey || ev.ctrlKey || ev.altKey) return null;
+    const t = ev.target || {};
+    const tag = t.tagName;
+    if (tag === 'TEXTAREA' || tag === 'INPUT' || tag === 'SELECT') return null;
+    const key = String(ev.key || '');
+    if (key.length === 1 && key >= '1' && key <= '9') return 'pick:' + (Number(key) - 1);
+    if (key === 'Enter') {
+      const isOpt = tag === 'BUTTON' && !!t.classList && t.classList.contains('opt');
+      const control = tag === 'A' || tag === 'SUMMARY' || (tag === 'BUTTON' && (mode === 'ads' || !isOpt));
+      if (control) return null;
+      return mode === 'ads' ? 'confirm' : 'enter';
+    }
+    const k = key.length === 1 ? key.toLowerCase() : key;
+    if (k === 's') return 'skip';
+    if (mode === 'cards') return k === 'n' ? 'note' : null;
+    if (k === 'j') return 'next-ad';
+    if (k === 'k') return 'prev-ad';
+    if (k === 'ArrowDown') return 'next-row';
+    if (k === 'ArrowUp') return 'prev-row';
+    return null;
+  }
+  // END keyAction
 
   function readToken() {
     const fromHash = new URLSearchParams(location.hash.slice(1)).get('token');
@@ -113,7 +205,8 @@ kbd { font: 12px ui-monospace, Menlo, monospace; border: 1px solid var(--line); 
   }
   const token = readToken();
 
-  const state = { queue: [], pos: 0, item: null, selected: null, busy: false };
+  // Card mode's state; the ad view keeps its own in adController.
+  const state = { mode: 'ads', queue: [], pos: 0, item: null, selected: null, busy: false, total: 0, reviewed: 0 };
 
   // Every untrusted string goes through textContent, in a bidi-isolated element.
   function text(tag, value, cls) {
@@ -132,6 +225,7 @@ kbd { font: 12px ui-monospace, Menlo, monospace; border: 1px solid var(--line); 
   function show(value) {
     if (value === true) return 'yes';
     if (value === false) return 'no';
+    if (Array.isArray(value) && value.every((v) => typeof v === 'string')) return value.join('\n');
     return typeof value === 'string' ? value : JSON.stringify(value, null, 2);
   }
   function same(a, b) { return JSON.stringify(a) === JSON.stringify(b); }
@@ -140,6 +234,8 @@ kbd { font: 12px ui-monospace, Menlo, monospace; border: 1px solid var(--line); 
     s.textContent = message || '';
     s.className = isError ? 'error' : '';
   }
+  function hide(...ids) { for (const id of ids) $(id).classList.add('hidden'); }
+  function unhide(...ids) { for (const id of ids) $(id).classList.remove('hidden'); }
 
   async function api(path, body) {
     const opts = { headers: {}, cache: 'no-store', credentials: 'omit' };
@@ -156,22 +252,81 @@ kbd { font: 12px ui-monospace, Menlo, monospace; border: 1px solid var(--line); 
     return data;
   }
 
-  function optionLabel(item, opt) {
-    if (item.type === 'score') return opt.key + ' · ' + opt.label;
+  // A library link is only ever an absolute http(s) URL with a host and no credentials.
+  function safeUrl(value) {
+    if (typeof value !== 'string' || value.length > 2048) return null;
+    let url;
+    try { url = new URL(value); } catch (e) { return null; }
+    if (!(url.protocol === 'https:' || url.protocol === 'http:')) return null;
+    if (!url.hostname || url.username || url.password) return null;
+    return url.href;
+  }
+
+  function optionLabel(type, opt) {
+    if (type === 'score') return opt.key + ' · ' + opt.label;
     return opt.label;
   }
 
-  function renderPayload(payload) {
-    const dl = $('payload');
+  function renderPayload(dl, payload, truncated) {
     dl.replaceChildren();
     if (payload && typeof payload === 'object' && !Array.isArray(payload)) {
       for (const [key, value] of Object.entries(payload)) {
-        dl.append(text('dt', key), text('dd', show(value)));
+        const dd = document.createElement('dd');
+        if (value && typeof value === 'object' && !Array.isArray(value)) {
+          const inner = document.createElement('dl');
+          renderPayload(inner, value, false);
+          dd.append(inner);
+        } else {
+          dd.append(text('span', show(value)));
+          if (truncated && key === 'text') dd.append(plain('span', ' …see more', 'cut'));
+        }
+        dl.append(text('dt', key), dd);
       }
     } else {
       dl.append(text('dd', show(payload)));
     }
   }
+
+  function renderFullAd(details, full) {
+    const dl = details.querySelector('dl');
+    dl.replaceChildren();
+    details.open = false;
+    if (!full) { dl.append(plain('dd', 'The full ad is not in the workspace.', 'muted')); return; }
+    const fields = [['Brand', full.brand], ['Platform', full.platform], ['Format', full.format],
+      ['Headline', full.headline], ['Body', full.body], ['Description', full.description], ['Button (CTA)', full.cta]];
+    for (const [name, value] of fields) {
+      if (value == null || value === '') continue;
+      dl.append(plain('dt', name), text('dd', value));
+    }
+    const href = safeUrl(full.library_url);
+    if (href) {
+      const a = document.createElement('a');
+      a.href = href;
+      a.rel = 'noopener noreferrer';
+      a.target = '_blank';
+      a.referrerPolicy = 'no-referrer';
+      a.textContent = 'Open in the ad library';
+      const dd = document.createElement('dd');
+      dd.append(a);
+      dl.append(plain('dt', 'Library page'), dd);
+    }
+  }
+
+  function setProgress() {
+    if (state.mode === 'ads') {
+      const a = ctl.state, n = a.queue.length;
+      $('progress').textContent = 'Ad ' + Math.min(a.pos + 1, n) + ' of ' + n + ' · ' + a.reviewed + ' of ' + a.total + ' answers reviewed';
+    } else {
+      const answers = state.reviewed + ' of ' + state.total + ' answers reviewed';
+      $('progress').textContent = Math.min(state.pos + 1, state.queue.length) + ' of ' + state.queue.length + ' · ' + answers;
+    }
+  }
+
+  function noteReviewed(previous) { if (previous == null) state.reviewed += 1; }
+
+  // ---------------------------------------------------------------------------------------
+  // Card mode
+  // ---------------------------------------------------------------------------------------
 
   function renderOptions() {
     const item = state.item;
@@ -185,7 +340,7 @@ kbd { font: 12px ui-monospace, Menlo, monospace; border: 1px solid var(--line); 
       if (state.selected !== null && same(state.selected, opt.key)) btn.classList.add('selected');
       btn.append(plain('span', i < 9 ? String(i + 1) : '', 'num'));
       const body = document.createElement('span');
-      body.append(text('span', optionLabel(item, opt)));
+      body.append(text('span', optionLabel(item.type, opt)));
       if (opt.description) body.append(text('span', opt.description, 'desc'));
       btn.append(body);
       if (same(opt.key, item.answer.label)) btn.append(plain('span', 'Jev', 'jev'));
@@ -198,21 +353,24 @@ kbd { font: 12px ui-monospace, Menlo, monospace; border: 1px solid var(--line); 
     $('confirm').disabled = differs;
   }
 
-  function render() {
+  function renderCard() {
     const item = state.item;
-    $('progress').textContent = (state.pos + 1) + ' of ' + state.queue.length;
+    setProgress();
     const ad = item.ad;
-    const info = $('adinfo');
-    info.replaceChildren(text('span', ad.brand), plain('span', ' · '), text('span', ad.platform),
-      plain('span', ' · '), text('span', ad.format), plain('span', ' · '), text('span', item.element));
-    renderPayload(item.payload);
-    $('question').textContent = item.question.instructions || item.question_id;
+    $('adinfo').replaceChildren(text('span', ad.brand), plain('span', ' · '), text('span', ad.platform),
+      plain('span', ' · '), text('span', ad.format));
+    $('elabel').textContent = item.element_label || item.element;
+    renderPayload($('payload'), item.payload, item.truncated);
+    $('cardcut').textContent = CUT_NOTE;
+    $('cardcut').classList.toggle('hidden', !item.truncated);
+    renderFullAd($('cardfull'), item.full_ad);
+    $('question').textContent = item.question.plain || item.question.instructions || item.question_id;
     const routed = item.routed_to === 'human' ? ' (routed for review)' : '';
-    $('qid').textContent = (item.question.instructions ? item.question_id : '') + routed;
+    $('qid').textContent = (item.question.title || '') + ' · ' + item.question_id + routed;
     const conf = item.answer.confidence == null ? '' : ' (confidence ' + Number(item.answer.confidence).toFixed(2) + ')';
     const match = item.options.find((o) => same(o.key, item.answer.label));
     // The label is untrusted and gets its own isolated span, so bidi text can't swallow the suffix.
-    $('answer').replaceChildren(text('span', match ? optionLabel(item, match) : show(item.answer.label)), plain('span', conf));
+    $('answer').replaceChildren(text('span', match ? optionLabel(item.type, match) : show(item.answer.label)), plain('span', conf));
     const top = $('top');
     top.replaceChildren();
     for (const t of item.answer.top) {
@@ -228,11 +386,11 @@ kbd { font: 12px ui-monospace, Menlo, monospace; border: 1px solid var(--line); 
     renderOptions();
   }
 
-  async function load() {
+  async function loadCard() {
     if (state.pos >= state.queue.length) {
-      for (const id of ['ad', 'judgment', 'review']) $(id).classList.add('hidden');
-      $('done').classList.remove('hidden');
-      $('progress').textContent = state.queue.length + ' of ' + state.queue.length;
+      hide('ad', 'judgment', 'review');
+      unhide('done');
+      setProgress();
       return;
     }
     state.selected = null;
@@ -241,11 +399,11 @@ kbd { font: 12px ui-monospace, Menlo, monospace; border: 1px solid var(--line); 
     } catch (e) {
       setStatus('Skipping an item that could not be loaded: ' + e.message, true);
       state.pos += 1;
-      return load();
+      return loadCard();
     }
     // A button focused on the previous item must not catch Enter on this one.
     if (document.activeElement && document.activeElement.tagName === 'BUTTON') document.activeElement.blur();
-    render();
+    renderCard();
   }
 
   function select(i) {
@@ -254,7 +412,7 @@ kbd { font: 12px ui-monospace, Menlo, monospace; border: 1px solid var(--line); 
     renderOptions();
   }
 
-  async function submit(decision) {
+  async function submitCard(decision) {
     if (!state.item || state.busy) return;
     const body = { judgment_id: state.item.judgment_id, decision: decision };
     const note = $('note').value.trim();
@@ -267,9 +425,10 @@ kbd { font: 12px ui-monospace, Menlo, monospace; border: 1px solid var(--line); 
     state.busy = true;
     try {
       await api('/api/review', body);
+      noteReviewed(state.item.session_decision);
       setStatus('Saved: ' + decision + '.');
       state.pos += 1;
-      await load();
+      await loadCard();
     } catch (e) {
       setStatus('Not saved: ' + e.message, true);
     } finally {
@@ -277,31 +436,315 @@ kbd { font: 12px ui-monospace, Menlo, monospace; border: 1px solid var(--line); 
     }
   }
 
-  function enter() {
+  function enterCard() {
     if (!state.item) return;
     const differs = state.selected !== null && !same(state.selected, state.item.answer.label);
-    submit(differs ? 'correct' : 'confirm');
+    submitCard(differs ? 'correct' : 'confirm');
   }
 
-  $('confirm').addEventListener('click', () => submit('confirm'));
-  $('correct').addEventListener('click', () => submit('correct'));
-  $('skip').addEventListener('click', () => submit('skip'));
+  // ---------------------------------------------------------------------------------------
+  // Ad view
+  // ---------------------------------------------------------------------------------------
+
+  // BEGIN adController
+  // The ad view's state and every action that can write a review, with no DOM access, so its
+  // rules are tested under node: nothing posts without a loaded ad or while busy (saving or
+  // loading); Enter never re-decides a row already decided this session (a number key or a
+  // click does); the index changes only after an ad loads; confirm-all names the ad and the
+  // rows on screen, so the server can refuse a mismatch.
+  function adController(api, ui) {
+    const eq = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+    const done = Promise.resolve();
+    const s = { queue: [], pos: 0, ad: null, rows: [], row: 0, busy: false, finished: false, total: 0, reviewed: 0 };
+
+    function nextUntouched(from) {
+      for (let k = 1; k <= s.rows.length; k++) {
+        const i = (((from + k) % s.rows.length) + s.rows.length) % s.rows.length;
+        if (s.rows[i].session_decision == null) return i;
+      }
+      return -1;
+    }
+    function setRow(i, scroll) {
+      if (!s.ad || !s.rows.length) return;
+      const prev = s.row;
+      s.row = Math.max(0, Math.min(s.rows.length - 1, i));
+      if (prev !== s.row && prev < s.rows.length) ui.paintRow(prev);
+      ui.paintRow(s.row);
+      if (scroll) ui.scrollToRow(s.row);
+    }
+    function finish() {
+      s.ad = null; s.rows = []; s.row = 0; s.pos = s.queue.length; s.finished = true;
+      ui.finished();
+      ui.progress();
+    }
+    async function load(pos) {
+      if (s.busy || pos < 0) return;
+      if (pos >= s.queue.length) { finish(); return; }
+      s.busy = true;
+      let ad;
+      try {
+        ad = await api('/api/ad/' + pos);
+      } catch (e) {
+        ui.status('Could not load that ad: ' + e.message, true);
+        return;
+      } finally {
+        s.busy = false;
+      }
+      s.pos = pos; s.finished = false; s.ad = ad; s.rows = [];
+      for (const g of ad.groups) for (const r of g.rows) { r.picked = null; s.rows.push(r); }
+      const first = nextUntouched(-1);
+      s.row = first < 0 ? 0 : first;
+      ui.render();
+      ui.progress();
+    }
+    async function decide(decision, picked, i) {
+      if (!s.ad || s.busy) return;
+      if (i !== undefined) setRow(i, false);
+      const idx = s.row, row = s.rows[idx];
+      if (!row) return;
+      const body = { judgment_id: row.judgment_id, decision: decision };
+      if (decision === 'correct') { const c = {}; c[row.type] = picked; body.corrected_answer = c; }
+      s.busy = true;
+      try {
+        await api('/api/review', body);
+        if (row.session_decision == null) s.reviewed += 1;
+        row.session_decision = decision;
+        row.picked = decision === 'correct' ? picked : null;
+        ui.paintRow(idx);
+        ui.progress();
+        const next = nextUntouched(idx);
+        if (next >= 0) { ui.status('Saved: ' + decision + '.'); setRow(next, true); }
+        else ui.status('Saved: ' + decision + '. Every row on this ad is reviewed: press J for the next ad.');
+      } catch (e) {
+        ui.status('Not saved: ' + e.message, true);
+      } finally {
+        s.busy = false;
+      }
+    }
+    function pick(k, i) {
+      if (!s.ad || s.busy) return done;
+      if (i !== undefined) setRow(i, false);
+      const row = s.rows[s.row];
+      if (!row || k >= row.options.length) return done;
+      const key = row.options[k].key;
+      return eq(key, row.answer.label) ? decide('confirm') : decide('correct', key);
+    }
+    function enter() {
+      if (!s.ad || s.busy) return done;
+      const row = s.rows[s.row];
+      if (!row) return done;
+      if (row.session_decision != null) {
+        ui.status('Already reviewed. To change it, press a number or click an option.');
+        return done;
+      }
+      return decide('confirm');
+    }
+    async function confirmAll() {
+      if (!s.ad || s.busy) return;
+      const ids = s.rows.filter((r) => r.session_decision == null).map((r) => r.judgment_id);
+      if (ids.length) {
+        s.busy = true;
+        let res;
+        try {
+          res = await api('/api/confirm-all', { index: s.pos, unit_id: s.ad.unit_id, judgment_ids: ids });
+        } catch (e) {
+          ui.status('Not saved: ' + e.message, true);
+          return;
+        } finally {
+          s.busy = false;
+        }
+        const confirmed = new Set(res.confirmed);
+        s.rows.forEach((r, i) => {
+          if (!confirmed.has(r.judgment_id)) return;
+          if (r.session_decision == null) s.reviewed += 1;
+          r.session_decision = 'confirm';
+          ui.paintRow(i);
+        });
+        ui.status('Confirmed ' + confirmed.size + ' remaining answer' + (confirmed.size === 1 ? '' : 's') + '.');
+      }
+      await load(s.pos + 1);
+    }
+    function action(a) {
+      if (!a) return done;
+      if (a.startsWith('pick:')) return pick(Number(a.slice(5)));
+      if (a === 'confirm') return enter();
+      if (a === 'skip') return decide('skip');
+      if (a === 'next-row' && !s.busy) setRow(s.row + 1, true);
+      else if (a === 'prev-row' && !s.busy) setRow(s.row - 1, true);
+      else if (a === 'next-ad' && !s.finished) return load(s.pos + 1);
+      else if (a === 'prev-ad' && s.pos > 0) return load(s.pos - 1);
+      return done;
+    }
+    function start(session) {
+      s.queue = session.queue || [];
+      s.total = session.total || 0;
+      s.reviewed = session.reviewed || 0;
+      const resume = Number.isInteger(session.resume) ? Math.max(0, session.resume) : 0;
+      if (resume >= s.queue.length) { finish(); return done; }
+      return load(resume);
+    }
+    return { state: s, start, load, decide, pick, enter, confirmAll, action, setRow };
+  }
+  // END adController
+
+  function blurActive() {
+    if (document.activeElement && typeof document.activeElement.blur === 'function') document.activeElement.blur();
+  }
+
+  const rowNodes = [];  // per ad-view row: { li, chips, status }
+
+  function decisionText(r) {
+    if (r.session_decision === 'confirm') return 'Confirmed';
+    if (r.session_decision === 'skip') return 'Skipped';
+    if (r.session_decision === 'correct') {
+      if (r.picked == null) return 'Corrected';
+      const opt = r.options.find((o) => same(o.key, r.picked));
+      return 'Corrected to ' + (opt ? optionLabel(r.type, opt) : show(r.picked));
+    }
+    return '';
+  }
+
+  function paintRow(i) {
+    const a = ctl.state, r = a.rows[i], n = rowNodes[i];
+    if (!r || !n) return;
+    n.li.classList.toggle('current', i === a.row);
+    n.li.classList.toggle('done', r.session_decision != null);
+    n.chips.forEach((chip, k) => {
+      chip.classList.toggle('picked', r.session_decision === 'correct' && same(r.options[k].key, r.picked));
+    });
+    n.status.textContent = decisionText(r);
+    n.status.className = 'rstatus ' + (r.session_decision || '');
+    $('confirm-all').disabled = !a.rows.some((x) => x.session_decision == null);
+  }
+
+  function buildRow(r, index) {
+    const li = document.createElement('li');
+    li.className = 'row';
+    const qline = document.createElement('div');
+    qline.className = 'qline';
+    qline.append(text('span', r.question.title || r.question_id, 'qtitle'));
+    if (r.question.plain) qline.append(text('span', r.question.plain));
+    if (r.routed_to === 'human') qline.append(plain('span', 'routed for review', 'meta'));
+    const match = r.options.find((o) => same(o.key, r.answer.label));
+    const jev = document.createElement('div');
+    jev.className = 'jevline';
+    const conf = r.answer.confidence == null ? '' : ' · confidence ' + Number(r.answer.confidence).toFixed(2);
+    jev.append(plain('span', 'Jev: ', 'muted'), text('span', match ? optionLabel(r.type, match) : show(r.answer.label), 'jevans'),
+      plain('span', conf, 'muted'));
+    const chips = document.createElement('div');
+    chips.className = 'chips';
+    const chipNodes = r.options.map((opt, k) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'opt';
+      if (same(opt.key, r.answer.label)) b.classList.add('isjev');
+      if (k < 9) b.append(plain('span', String(k + 1), 'num'));
+      b.append(text('span', optionLabel(r.type, opt)));
+      if (opt.description) b.title = opt.description;
+      // Drop focus first: a focused chip would otherwise catch the next Enter.
+      b.addEventListener('click', () => { blurActive(); ctl.pick(k, index); });
+      chips.append(b);
+      return b;
+    });
+    const actions = document.createElement('div');
+    actions.className = 'actions';
+    const ok = plain('button', 'Confirm', 'act small primary');
+    ok.type = 'button';
+    ok.addEventListener('click', () => { blurActive(); ctl.decide('confirm', undefined, index); });
+    const skip = plain('button', 'Skip', 'act small');
+    skip.type = 'button';
+    skip.addEventListener('click', () => { blurActive(); ctl.decide('skip', undefined, index); });
+    const status = plain('span', '', 'rstatus');
+    actions.append(ok, skip, status);
+    li.append(qline, jev, plain('span', 'Correct to:', 'meta'), chips, actions);
+    li.addEventListener('click', (ev) => { if (ev.target === li) ctl.setRow(index, false); });
+    rowNodes[index] = { li: li, chips: chipNodes, status: status };
+    return li;
+  }
+
+  function renderAd() {
+    const a = ctl.state, ad = a.ad;
+    hide('done');
+    unhide('adview');
+    blurActive();
+    const full = ad.full_ad || {};
+    $('adwho').textContent = full.brand || '';
+    $('adwhat').replaceChildren(text('span', full.platform || ''), plain('span', ' · '), text('span', full.format || ''));
+    renderFullAd($('adfull'), ad.full_ad);
+    $('prev-ad').disabled = a.pos === 0;
+    $('next-ad').textContent = a.pos + 1 >= a.queue.length ? 'Finish (J)' : 'Next ad (J)';
+    const groups = $('groups');
+    groups.replaceChildren();
+    rowNodes.length = 0;
+    let index = 0;
+    for (const g of ad.groups) {
+      const box = document.createElement('div');
+      box.className = 'group';
+      box.append(plain('h3', g.label || g.element));
+      const seen = document.createElement('div');
+      seen.className = 'seen';
+      const dl = document.createElement('dl');
+      renderPayload(dl, g.payload, g.truncated);
+      if (g.element === 'whole') {
+        const d = document.createElement('details');
+        d.append(plain('summary', 'What Jev saw (the parts above, together)'), dl);
+        seen.append(d);
+      } else {
+        seen.append(dl);
+      }
+      if (g.truncated) seen.append(plain('p', CUT_NOTE, 'note-cut'));
+      box.append(seen);
+      const ul = document.createElement('ul');
+      ul.className = 'rows';
+      for (const r of g.rows) ul.append(buildRow(r, index++));
+      box.append(ul);
+      groups.append(box);
+    }
+    a.rows.forEach((_, i) => paintRow(i));
+    $('confirm-all').disabled = !a.rows.some((x) => x.session_decision == null);
+    window.scrollTo(0, 0);
+  }
+
+  const ctl = adController(api, {
+    render: renderAd,
+    paintRow: paintRow,
+    scrollToRow: (i) => { if (rowNodes[i]) rowNodes[i].li.scrollIntoView({ block: 'nearest' }); },
+    progress: setProgress,
+    status: setStatus,
+    finished: () => {
+      $('groups').replaceChildren();
+      rowNodes.length = 0;
+      hide('adview');
+      unhide('done');
+    },
+  });
+
+  // ---------------------------------------------------------------------------------------
+  // Wiring
+  // ---------------------------------------------------------------------------------------
+
+  $('confirm').addEventListener('click', () => submitCard('confirm'));
+  $('correct').addEventListener('click', () => submitCard('correct'));
+  $('skip').addEventListener('click', () => submitCard('skip'));
+  $('confirm-all').addEventListener('click', () => { blurActive(); ctl.confirmAll(); });
+  $('prev-ad').addEventListener('click', () => { blurActive(); ctl.action('prev-ad'); });
+  $('next-ad').addEventListener('click', () => { blurActive(); ctl.action('next-ad'); });
 
   document.addEventListener('keydown', (ev) => {
-    const typing = ev.target && (ev.target.tagName === 'TEXTAREA' || ev.target.tagName === 'INPUT');
-    if (typing) {
+    const tag = ev.target && ev.target.tagName;
+    if (tag === 'TEXTAREA' || tag === 'INPUT') {
       if (ev.key === 'Escape') ev.target.blur();
-      else if (ev.key === 'Enter' && (ev.metaKey || ev.ctrlKey)) { ev.preventDefault(); enter(); }
+      else if (state.mode === 'cards' && !ev.isComposing && ev.key === 'Enter' && (ev.metaKey || ev.ctrlKey)) { ev.preventDefault(); enterCard(); }
       return;
     }
-    if (ev.metaKey || ev.ctrlKey || ev.altKey) return;
-    // Enter on a focused action button (Skip, Save correction...) is that button's own click.
-    const actionButton = ev.target && ev.target.tagName === 'BUTTON' && !ev.target.classList.contains('opt');
-    if (ev.key === 'Enter' && actionButton) return;
-    if (ev.key >= '1' && ev.key <= '9') { select(Number(ev.key) - 1); ev.preventDefault(); }
-    else if (ev.key === 'Enter') { ev.preventDefault(); enter(); }
-    else if (ev.key === 's' || ev.key === 'S') { ev.preventDefault(); submit('skip'); }
-    else if (ev.key === 'n' || ev.key === 'N') { ev.preventDefault(); $('note').focus(); }
+    const action = keyAction(state.mode, ev);
+    if (!action) return;
+    ev.preventDefault();
+    if (state.mode === 'ads') { ctl.action(action); return; }
+    if (action.startsWith('pick:')) select(Number(action.slice(5)));
+    else if (action === 'enter') enterCard();
+    else if (action === 'skip') submitCard('skip');
+    else if (action === 'note') $('note').focus();
   });
 
   (async function start() {
@@ -309,8 +752,22 @@ kbd { font: 12px ui-monospace, Menlo, monospace; border: 1px solid var(--line); 
     try {
       const session = await api('/api/session');
       $('reviewer').textContent = session.reviewer;
-      state.queue = session.queue;
-      await load();
+      state.mode = session.mode === 'cards' ? 'cards' : 'ads';
+      unhide(state.mode === 'ads' ? 'keys-ads' : 'keys-cards');
+      if (!session.queue.length) {
+        unhide('empty');
+        $('progress').textContent = '0 answers to review';
+        return;
+      }
+      if (state.mode === 'ads') {
+        await ctl.start(session);
+      } else {
+        state.queue = session.queue;
+        state.total = session.total;
+        state.reviewed = session.reviewed;
+        unhide('ad', 'judgment', 'review');
+        await loadCard();
+      }
     } catch (e) {
       setStatus('Could not start: ' + e.message, true);
     }

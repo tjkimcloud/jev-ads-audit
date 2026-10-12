@@ -70,7 +70,7 @@ def ids(ws_root):
 @pytest.fixture
 def srv(ws_root):
     questions = {"hook_type": {"instructions": "What kind of hook is this?", "criteria": {"stat": "A number"}}}
-    server = make_server(ws_root, _ws(), reviewer="Pat Example", seed=1, questions=questions)
+    server = make_server(ws_root, _ws(), reviewer="Pat Example", seed=1, questions=questions, mode="cards")
     thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
     thread.start()
     yield server
@@ -390,4 +390,5 @@ def test_unexpected_errors_return_json_500_without_details(srv, ids, monkeypatch
 def test_index_html_answer_label_isolated_and_enter_respects_focused_buttons():
     html = resources.files("adsaudit.review").joinpath("static/index.html").read_text(encoding="utf-8")
     assert "$('answer').replaceChildren(text('span'" in html
-    assert "ev.key === 'Enter' && actionButton) return;" in html
+    # Enter on a focused control is that control's own click (behaviour tested in test_review_ad_view).
+    assert "const action = keyAction(state.mode, ev);" in html

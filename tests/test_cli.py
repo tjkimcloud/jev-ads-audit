@@ -297,3 +297,69 @@ def test_no_command_is_usage_error(capsys):
     with pytest.raises(SystemExit) as exc:
         cli.main([])
     assert exc.value.code == 2
+
+
+# -- review flags ----------------------------------------------------------------------------------
+
+
+@pytest.fixture
+def fake_serve(monkeypatch):
+    seen = {}
+
+    def serve(ws_root, workspace, **kw):
+        seen.update(kw)
+
+    monkeypatch.setattr(cli, "serve", serve)
+    return seen
+
+
+def test_review_defaults_to_ad_view_with_no_filters(capsys, ws, fake_serve):
+    code, _, err = run(capsys, "-w", str(ws), "review", "--no-browser")
+    assert code == 0, err
+    assert fake_serve["mode"] == "ads"
+    assert fake_serve["only_questions"] is None and fake_serve["max_ads"] is None
+
+
+def test_review_mode_cards(capsys, ws, fake_serve):
+    assert run(capsys, "-w", str(ws), "review", "--no-browser", "--mode", "cards")[0] == 0
+    assert fake_serve["mode"] == "cards"
+
+
+def test_review_focus_applies_exactly_the_focus_list(capsys, ws, fake_serve):
+    from adsaudit.review.queue import FOCUS_QUESTIONS
+
+    assert run(capsys, "-w", str(ws), "review", "--no-browser", "--focus")[0] == 0
+    assert fake_serve["only_questions"] == list(FOCUS_QUESTIONS)
+
+
+def test_review_questions_list_and_ads_cap(capsys, ws, fake_serve):
+    code, _, err = run(capsys, "-w", str(ws), "review", "--no-browser", "--questions", " hook_type, tone ,pains_present", "--ads", "15")
+    assert code == 0, err
+    assert fake_serve["only_questions"] == ["hook_type", "tone", "pains_present"]
+    assert fake_serve["max_ads"] == 15
+
+
+def test_review_rejects_unknown_questions(capsys, ws, fake_serve):
+    code, _, err = run(capsys, "-w", str(ws), "review", "--no-browser", "--questions", "hook_type,nope")
+    assert code == 2
+    assert "nope" in err
+    assert fake_serve == {}
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [("--focus", "--questions", "tone"), ("--ads", "0"), ("--ads", "x"), ("--mode", "slides"), ("--questions", " , ")],
+)
+def test_review_rejects_bad_flags(capsys, ws, fake_serve, argv):
+    with pytest.raises(SystemExit) as e:
+        cli.main(["-w", str(ws), "review", "--no-browser", *argv])
+    assert e.value.code == 2
+    assert fake_serve == {}
+
+
+def test_review_focus_error_names_focus_when_the_packs_lack_a_focus_question(capsys, ws, fake_serve, monkeypatch):
+    monkeypatch.setattr(cli, "FOCUS_QUESTIONS", ("hook_type", "not_in_pack"))
+    code, _, err = run(capsys, "-w", str(ws), "review", "--no-browser", "--focus")
+    assert code == 2
+    assert "--focus" in err and "not_in_pack" in err and "--questions" not in err
+    assert fake_serve == {}
