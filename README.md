@@ -49,11 +49,46 @@ Keys go in `.env` (or your keychain), never in `workspace.yaml`. Set one Jev key
 | `estimate [--pilot]` | Estimate cost before a run. Estimates are padded 25% and list their assumptions. `--pilot` sizes a small trial run. |
 | `run --stages normalize,elements,judge [--raw DIR] [--mode pilot\|full] [--limit N] [--dry-run] [--yes]` | Run pipeline stages in order under one recorded run. Raw records come from `<workspace>/raw` unless `--raw` is given. Before judging it shows the Jev estimate and asks when it is above `budgets.confirm_above_usd` (`--yes` skips the question). `--dry-run` plans the judge stage without calling Jev. |
 | `import-csv FILE --platform P [--out DIR]` | Turn a CSV of ads (one row per variant) into raw records for `run --stages normalize`. Writes to `<workspace>/raw` by default. |
-| `review [--reviewer NAME] [--no-browser]` | Open a local review page (127.0.0.1 only) to confirm or correct judgments. Ctrl-C stops it. |
+| `review [--reviewer NAME] [--no-browser] [--mode ads\|cards] [--focus \| --questions IDS] [--ads N]` | Open a local review page (127.0.0.1 only) to confirm or correct judgments. Ctrl-C stops it. See [Reviewing judgments](#reviewing-judgments). |
 | `eval [--repeat N --yes]` | Write an agreement and calibration report from reviews to `<workspace>/reports/`. `--repeat N` re-asks Jev about N units (paid, needs `--yes`) to measure repeatability. |
 | `export --csv` | Export the workspace's data to CSV for spreadsheets. |
 
 Run commands against a workspace with `-w workspaces/<name>`.
+
+## Reviewing judgments
+
+`review` opens a page where you check what Jev answered. By default it shows **one ad per screen** (ad view): every answer Jev gave about that ad, grouped by the part of the ad it looked at. Each group says what Jev saw:
+
+- **Hook**: what shows in the feed before "see more". Jev judges the opening on purpose, so the text stops where the feed cuts it. Open **Full ad** to read the rest.
+- **Body**: the full post copy.
+- **Offer**: the headline and the button.
+- **Whole ad**: hook, body and offer together.
+
+**Full ad** shows the ad's headline, body, button, format and brand, with a link to its ad library page.
+
+For each answer, confirm it, pick the right answer instead, or skip it. **Confirm all remaining on this ad** confirms only the answers you haven't touched on this ad yet. Your corrections and skips stay as they are.
+
+| Key | Ad view | Card mode |
+| --- | --- | --- |
+| `↑` `↓` | Move between answers | |
+| `Enter` | Confirm the selected answer | Confirm, or save the picked correction |
+| `1`–`9` | Correct to that option (picking Jev's own answer confirms it) | Pick an option |
+| `S` | Skip | Skip |
+| `J` / `K` | Next / previous ad | |
+| `N` | | Write a note |
+
+The header tracks progress, for example "Ad 3 of 15 · 41 of 120 answers reviewed".
+
+Make a session shorter:
+
+```bash
+uv run adsaudit -w workspaces/acme review --focus            # 8 key questions: hook_type, primary_pain, main_promise,
+                                                             # offer_type, proof_in_copy, primary_persona, awareness_stage, tone
+uv run adsaudit -w workspaces/acme review --questions hook_type,tone --ads 15   # chosen questions, at most 15 ads
+uv run adsaudit -w workspaces/acme review --mode cards       # the older one-answer-per-screen view
+```
+
+`--ads N` spreads the ads evenly across brands (for example Acme Data and Globex Leads). A session fits in `review_capacity_minutes` from `workspace.yaml`, at about 8 seconds per answer in ad view and 20 seconds per answer in card mode. It always holds whole ads, and whatever doesn't fit carries over to the next session. Answers you have already confirmed or corrected don't come back.
 
 `ADSAUDIT_LIVE=1 uv run pytest tests/live -s` runs an opt-in check against the real Jev API (needs a key, costs well under a cent). The default test run and CI skip it.
 
