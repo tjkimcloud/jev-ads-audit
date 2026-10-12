@@ -365,7 +365,7 @@ def test_eval_repeat_with_yes_calls_jev(capsys, ws, jev):
 def test_review_no_browser_starts_and_stops(capsys, ws, jev, monkeypatch):
     seen = {}
 
-    def fake_serve(ws_root, workspace, *, reviewer, open_browser, questions, out):
+    def fake_serve(ws_root, workspace, *, reviewer, open_browser, questions, out, **_):
         seen.update(reviewer=reviewer, open_browser=open_browser, questions=questions)
         out("Review page: http://127.0.0.1:1/#t")
 

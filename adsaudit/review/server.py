@@ -13,10 +13,23 @@ Security model (every ad and page string is untrusted):
   - CSP `default-src 'self'; img-src 'self' data:`, plus sha256 hashes for the page's one inline
     script and style (no 'unsafe-inline'), and no framing.
 
+  - The ad's library link is only passed on when safe_http_url accepts it (http or https with a
+    host, no credentials, whitespace or control characters); the page validates it again with
+    `new URL`, sets it as the link's href property and opens it with rel="noopener noreferrer".
+
+Modes: "ads" (default) shows one creative unit per screen with all its queued judgments grouped
+by element; "cards" shows one judgment per screen. See adsaudit.review.queue for the order.
+
 API (all need the token):
-  GET  /api/session            reviewer, capacity and the session's queue of judgment ids
-  GET  /api/judgment/<id>      one current judgment: payload, question, answer, top-3, options
+  GET  /api/session            mode, reviewer, capacity, progress and the session's queue
+                               (cards: judgment ids; ads: [{unit_id, rows}])
+  GET  /api/judgment/<id>      one current judgment: payload, question, answer, top-3, options,
+                               element label and the full ad
+  GET  /api/ad/<index>         ads mode: the index-th ad of the queue, its current queued
+                               judgments grouped by element, and the full ad
   POST /api/review             {judgment_id, decision, corrected_answer?, note?} -> 201 {review_id}
+  POST /api/confirm-all        ads mode: {index} -> 201 {confirmed: [judgment ids]}; confirms only
+                               the ad's rows not yet reviewed in this session
 """
 
 from __future__ import annotations
@@ -29,18 +42,20 @@ import logging
 import re
 import secrets
 import sqlite3
+import threading
 import unicodedata
 import webbrowser
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Collection, Mapping
 from contextlib import closing
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib import resources
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 from adsaudit.config.schema import Workspace
-from adsaudit.db.connection import connect, open_db
+from adsaudit.db.connection import connect, open_db, transaction
 from adsaudit.errors import UserError
 from adsaudit.ops.manifest import utc_now
 from adsaudit.paths import WorkspacePaths
@@ -53,7 +68,15 @@ from adsaudit.review.answers import (
     top_probabilities,
     validate_correction,
 )
-from adsaudit.review.queue import build_queue, capacity
+from adsaudit.review.queue import (
+    SECONDS_PER_JUDGMENT,
+    SECONDS_PER_ROW,
+    AdItem,
+    ad_capacity,
+    build_ad_queue,
+    build_queue,
+    capacity,
+)
 
 HOST = "127.0.0.1"
 TOKEN_HEADER = "X-Adsaudit-Token"
@@ -63,9 +86,69 @@ MAX_NOTE = 2000
 MAX_REVIEWER = 100
 DECISIONS = ("confirm", "correct", "skip")
 _JUDGMENT_PATH = re.compile(r"^/api/judgment/([1-9][0-9]{0,18})$")
+_AD_PATH = re.compile(r"^/api/ad/(0|[1-9][0-9]{0,8})$")
+MODES = ("ads", "cards")
+MAX_URL = 2048
 MAX_ID = 2**63 - 1  # SQLite INTEGER PRIMARY KEY range
 log = logging.getLogger(__name__)
 _REVIEW_KEYS = {"judgment_id", "decision", "corrected_answer", "note"}
+
+# What each element shows Jev, in a reviewer's words.
+ELEMENT_LABELS = {
+    "hook": "Hook \u2014 what shows in the feed before \"see more\"",
+    "body": "Body \u2014 full post copy",
+    "offer": "Offer \u2014 headline + button",
+    "visual": "Visual \u2014 the image or video",
+    "whole": "Whole ad \u2014 hook, body and offer together",
+    "page": "Landing page",
+    "match": "Ad vs. landing page",
+    "subject": "Ad vs. your positioning",
+}
+
+
+_SENTENCE = re.compile(r"(?<=[.?!])\s+")
+_PREAMBLE = ("The input ", "Treat every field ")
+
+
+def plain_question(question_id: str, instructions: str | None) -> dict[str, str | None]:
+    """A short title from the id and the one sentence of the instructions that asks the question.
+
+    Instructions are written for Jev ("The input is ... Choose ..."); the reviewer needs only the
+    ask. For a per-option question ("this pain"), the option's definition sentence is kept too.
+    """
+    base, _, option = question_id.partition(".")
+    title = base.replace("_", " ").capitalize() + (f": {option.replace('_', ' ')}" if option else "")
+    plain = None
+    if isinstance(instructions, str):
+        sentences = [x.strip() for x in _SENTENCE.split(" ".join(instructions.split())) if x.strip()]
+        rest = [x for x in sentences if not x.startswith(_PREAMBLE)]
+        if rest:
+            plain = rest[0]
+            nxt = rest[1] if len(rest) > 1 else ""
+            if re.search(r"\bthis (pain|promise|option)\b", plain) and re.match(r"^(Pain|Promise|Option):", nxt):
+                plain = f"{plain} {nxt}"
+    return {"title": title, "plain": plain}
+
+
+def safe_http_url(url: Any) -> str | None:
+    """The URL unchanged if it is a plain absolute http(s) link, else None.
+
+    Rejects other schemes (javascript:, data:, ...), relative and scheme-relative URLs, missing
+    hosts, credentials, whitespace, control and invisible formatting characters, and URLs over
+    MAX_URL characters.
+    """
+    if not isinstance(url, str) or not url or len(url) > MAX_URL:
+        return None
+    if any(c.isspace() or unicodedata.category(c).startswith("C") for c in url):
+        return None
+    try:
+        parts = urlsplit(url)
+        host = parts.hostname
+    except ValueError:
+        return None
+    if parts.scheme.lower() not in ("http", "https") or not host or "@" in parts.netloc:
+        return None
+    return url
 
 
 def _json_bytes(obj: Any) -> bytes:
@@ -126,15 +209,21 @@ class ReviewServer(ThreadingHTTPServer):
         ws: Workspace,
         *,
         reviewer: str,
-        queue: list[int],
+        queue: list[int] | list[AdItem],
         port: int,
         questions: Mapping[str, Mapping[str, Any]] | None,
+        mode: str = "ads",
+        only_questions: Collection[str] | None = None,
     ):
         self.db_path = db_path
         self.ws = ws
         self.reviewer = reviewer
+        self.mode = mode
         self.queue = queue
+        self.only_questions = sorted(only_questions) if only_questions is not None else None
         self.questions = dict(questions or {})
+        self._lock = threading.Lock()  # guards _decisions and serializes review writes
+        self._decisions: dict[int, str] = {}  # judgment id -> latest decision in this session
         self.token = secrets.token_urlsafe(32)
         self.index_html, self.csp = _load_index()
         super().__init__((HOST, port), _Handler)
@@ -152,12 +241,31 @@ class ReviewServer(ThreadingHTTPServer):
 
     # -- API ---------------------------------------------------------------------------------
 
+    @property
+    def judgment_ids(self) -> list[int]:
+        if self.mode == "ads":
+            return [j for item in self.queue for j in item.judgment_ids]  # type: ignore[union-attr]
+        return list(self.queue)  # type: ignore[arg-type]
+
+    @property
+    def ad_count(self) -> int:
+        return len(self.queue) if self.mode == "ads" else 0
+
     def session(self) -> dict:
+        ids = self.judgment_ids
+        with self._lock:
+            reviewed = sum(1 for j in ids if j in self._decisions)
+        ads = self.mode == "ads"
         return {
+            "mode": self.mode,
             "workspace": self.ws.name,
             "reviewer": self.reviewer,
-            "capacity": capacity(self.ws),
-            "queue": self.queue,
+            "capacity": ad_capacity(self.ws) if ads else capacity(self.ws),
+            "seconds_per_row": SECONDS_PER_ROW if ads else SECONDS_PER_JUDGMENT,
+            "questions": self.only_questions,
+            "queue": [{"unit_id": a.unit_id, "rows": len(a.judgment_ids)} for a in self.queue] if ads else self.queue,  # type: ignore[union-attr]
+            "total": len(ids),
+            "reviewed": reviewed,
         }
 
     def _current(self, conn: sqlite3.Connection, judgment_id: int) -> sqlite3.Row | None:
@@ -170,15 +278,31 @@ class ReviewServer(ThreadingHTTPServer):
         instructions = q.get("instructions")
         return (instructions if isinstance(instructions, str) else None), q.get("criteria")
 
-    def judgment(self, judgment_id: int) -> dict | None:
-        with closing(self.open_db()) as conn:
-            row = self._current(conn, judgment_id)
-            if row is None:
-                return None
-            reviews = conn.execute(
-                "SELECT decision, reviewer, at FROM reviews WHERE judgment_id = ? ORDER BY review_id",
-                (judgment_id,),
-            ).fetchall()
+    def _full_ad(self, conn: sqlite3.Connection, variant_id: str) -> dict | None:
+        """The variant's whole copy as collected, so the reviewer can see past a cut hook."""
+        r = conn.execute(
+            "SELECT v.headline, v.body, v.description, v.cta_text, a.record_id, a.platform, a.format, a.brand, "
+            "a.library_url FROM variants v JOIN ads a ON a.record_id = v.record_id WHERE v.variant_id = ?",
+            (variant_id,),
+        ).fetchone()
+        if r is None:
+            return None
+        return {
+            "brand": r["brand"], "platform": r["platform"], "format": r["format"], "record_id": r["record_id"],
+            "headline": r["headline"], "body": r["body"], "description": r["description"], "cta": r["cta_text"],
+            "library_url": safe_http_url(r["library_url"]),
+        }
+
+    @staticmethod
+    def _truncated(facts: str | None) -> bool:
+        try:
+            value = json.loads(facts) if facts else None
+        except ValueError:
+            return False
+        return isinstance(value, dict) and value.get("truncated") is True
+
+    def _row(self, row: sqlite3.Row) -> dict:
+        """One judgment as a reviewable row: question, Jev's answer and the options."""
         answer = json.loads(row["answer"])
         instructions, criteria = self._question(row["question_id"])
         opts = []
@@ -189,26 +313,86 @@ class ReviewServer(ThreadingHTTPServer):
             elif isinstance(criteria, list) and isinstance(o["key"], int) and o["key"] < len(criteria):
                 description = criteria[o["key"]]
             opts.append({**o, "description": description if isinstance(description, str) else None})
+        with self._lock:
+            decision = self._decisions.get(row["judgment_id"])
         return {
             "judgment_id": row["judgment_id"],
-            "unit_id": row["unit_id"],
             "element": row["element"],
             "question_id": row["question_id"],
-            "pack_version": row["pack_version"],
-            "model": row["model"],
             "routed_to": row["routed_to"],
             "type": question_type(answer),
-            "question": {"instructions": instructions},
-            "payload": json.loads(row["payload"]) if row["payload"] else None,
+            "question": {"instructions": instructions, **plain_question(row["question_id"], instructions)},
             "answer": {
                 "label": jev_label(answer),
                 "confidence": row["confidence"],
                 "top": top_probabilities(answer, 3),
             },
             "options": opts,
+            "session_decision": decision,
+        }
+
+    def judgment(self, judgment_id: int) -> dict | None:
+        with closing(self.open_db()) as conn:
+            row = self._current(conn, judgment_id)
+            if row is None:
+                return None
+            reviews = conn.execute(
+                "SELECT decision, reviewer, at FROM reviews WHERE judgment_id = ? ORDER BY review_id",
+                (judgment_id,),
+            ).fetchall()
+            facts = conn.execute(
+                "SELECT facts FROM elements WHERE unit_id = ? AND element = ?", (row["unit_id"], row["element"])
+            ).fetchone()
+            full_ad = self._full_ad(conn, row["variant_id"])
+        return {
+            **self._row(row),
+            "unit_id": row["unit_id"],
+            "pack_version": row["pack_version"],
+            "model": row["model"],
+            "element_label": ELEMENT_LABELS.get(row["element"], row["element"]),
+            "truncated": self._truncated(facts["facts"] if facts else None),
+            "payload": json.loads(row["payload"]) if row["payload"] else None,
             "ad": {"record_id": row["record_id"], "platform": row["platform"], "format": row["format"], "brand": row["brand"]},
+            "full_ad": full_ad,
             "reviews": [dict(r) for r in reviews],
         }
+
+    def _current_rows(self, conn: sqlite3.Connection, ids: list[int]) -> list[sqlite3.Row]:
+        """The still-current judgments among ids, in the order of ids."""
+        if not ids:
+            return []
+        marks = ",".join("?" * len(ids))
+        found = {
+            r["judgment_id"]: r
+            for r in conn.execute(f"SELECT * FROM ({CURRENT_JUDGMENTS_SQL}) WHERE judgment_id IN ({marks})", ids)
+        }
+        return [found[j] for j in ids if j in found]
+
+    def ad(self, index: int) -> dict | None:
+        if self.mode != "ads" or not 0 <= index < len(self.queue):
+            return None
+        item: AdItem = self.queue[index]  # type: ignore[assignment]
+        with closing(self.open_db()) as conn:
+            rows = self._current_rows(conn, item.judgment_ids)
+            elements = {
+                r["element"]: r
+                for r in conn.execute("SELECT element, variant_id, payload, facts FROM elements WHERE unit_id = ?", (item.unit_id,))
+            }
+            variant = next(iter(elements.values()))["variant_id"] if elements else None
+            full_ad = self._full_ad(conn, variant) if variant else None
+        groups: list[dict] = []
+        for row in rows:
+            if not groups or groups[-1]["element"] != row["element"]:
+                e = elements.get(row["element"])
+                groups.append({
+                    "element": row["element"],
+                    "label": ELEMENT_LABELS.get(row["element"], row["element"]),
+                    "payload": json.loads(row["payload"]) if row["payload"] else None,
+                    "truncated": self._truncated(e["facts"] if e is not None else None),
+                    "rows": [],
+                })
+            groups[-1]["rows"].append(self._row(row))
+        return {"index": index, "unit_id": item.unit_id, "full_ad": full_ad, "groups": groups}
 
     def add_review(self, body: Any) -> int:
         if not isinstance(body, dict):
@@ -229,7 +413,7 @@ class ReviewServer(ThreadingHTTPServer):
         if decision != "correct" and corrected is not None:
             raise _BadRequest(HTTPStatus.BAD_REQUEST, "corrected_answer is only allowed with decision 'correct'")
 
-        with closing(self.open_db()) as conn:
+        with self._lock, closing(self.open_db()) as conn:
             row = self._current(conn, judgment_id)
             if row is None:
                 raise _BadRequest(HTTPStatus.CONFLICT, "judgment is unknown or no longer current")
@@ -244,7 +428,32 @@ class ReviewServer(ThreadingHTTPServer):
                 "VALUES (?, ?, ?, ?, ?, ?)",
                 (judgment_id, self.reviewer, decision, stored, note, utc_now()),
             )
+            self._decisions[judgment_id] = decision
             return int(cur.lastrowid)
+
+    def confirm_all(self, body: Any) -> list[int]:
+        """Confirm the ad's rows not yet reviewed in this session (and still current), in one transaction."""
+        if not isinstance(body, dict) or set(body) != {"index"}:
+            raise _BadRequest(HTTPStatus.BAD_REQUEST, "body must be a JSON object with exactly the key 'index'")
+        index = body["index"]
+        if isinstance(index, bool) or not isinstance(index, int) or index < 0:
+            raise _BadRequest(HTTPStatus.BAD_REQUEST, "index must be a non-negative integer")
+        if index >= len(self.queue):
+            raise _BadRequest(HTTPStatus.NOT_FOUND, "no ad with that index in this session")
+        item: AdItem = self.queue[index]  # type: ignore[assignment]
+        with self._lock, closing(self.open_db()) as conn:
+            untouched = [j for j in item.judgment_ids if j not in self._decisions]
+            todo = [r["judgment_id"] for r in self._current_rows(conn, untouched)]
+            at = utc_now()
+            with transaction(conn):
+                conn.executemany(
+                    "INSERT INTO reviews (judgment_id, reviewer, decision, corrected_answer, note, at) "
+                    "VALUES (?, ?, 'confirm', NULL, NULL, ?)",
+                    [(j, self.reviewer, at) for j in todo],
+                )
+            for j in todo:
+                self._decisions[j] = "confirm"
+        return todo
 
 
 class _Handler(BaseHTTPRequestHandler):
@@ -328,8 +537,14 @@ class _Handler(BaseHTTPRequestHandler):
                 self._send(HTTPStatus.OK, self.server.index_html, "text/html; charset=utf-8", csp=self.server.csp)
             elif path == "/api/session":
                 self._json(HTTPStatus.OK, self.server.session())
-            elif path == "/api/review":
+            elif path in ("/api/review", "/api/confirm-all"):
                 self._error(HTTPStatus.METHOD_NOT_ALLOWED, "use POST")
+            elif m := _AD_PATH.match(path):
+                ad = self.server.ad(int(m.group(1)))
+                if ad is None:
+                    self._error(HTTPStatus.NOT_FOUND, "no ad with that index in this session")
+                else:
+                    self._json(HTTPStatus.OK, ad)
             elif (m := _JUDGMENT_PATH.match(path)) and int(m.group(1)) <= MAX_ID:
                 item = self.server.judgment(int(m.group(1)))
                 if item is None:
@@ -345,19 +560,25 @@ class _Handler(BaseHTTPRequestHandler):
         path = self.path.split("?", 1)[0]
         if not self._guard(api=True):
             return
-        if path != "/api/review":
-            status = HTTPStatus.METHOD_NOT_ALLOWED if path.startswith("/api/") else HTTPStatus.NOT_FOUND
+        confirm_all = path == "/api/confirm-all" and self.server.mode == "ads"
+        if path != "/api/review" and not confirm_all:
+            missing = not path.startswith("/api/") or path == "/api/confirm-all"
+            status = HTTPStatus.NOT_FOUND if missing else HTTPStatus.METHOD_NOT_ALLOWED
             self._error(status, "not found" if status == HTTPStatus.NOT_FOUND else "use GET")
             return
         try:
-            review_id = self.server.add_review(self._read_json())
+            body = self._read_json()
+            if confirm_all:
+                result: dict = {"confirmed": self.server.confirm_all(body)}
+            else:
+                result = {"review_id": self.server.add_review(body)}
         except _BadRequest as e:
             self._error(e.status, str(e))
             return
         except Exception as e:  # never leak details (paths, ad text) into the response
             self._internal_error(e)
             return
-        self._json(HTTPStatus.CREATED, {"review_id": review_id})
+        self._json(HTTPStatus.CREATED, result)
 
 
 def make_server(
@@ -368,19 +589,30 @@ def make_server(
     port: int = 0,
     seed: int | None = None,
     questions: Mapping[str, Mapping[str, Any]] | None = None,
+    mode: str = "ads",
+    only_questions: Collection[str] | None = None,
+    max_ads: int | None = None,
 ) -> ReviewServer:
     """Build (but don't start) the review server. Migrates the database and builds the queue.
 
     reviewer falls back to ws.digest_owner; UserError if neither is set. `questions` maps a
     question id to its resolved pack definition ({"instructions", "criteria"}) so the page can
     show the question text and option descriptions; without it, the page shows ids only.
+    mode is "ads" (one ad per screen) or "cards" (one judgment per screen). only_questions keeps
+    only those question ids; max_ads caps the ads in the session (stratified across brands).
     """
+    if mode not in MODES:
+        raise ValueError(f"mode must be one of {list(MODES)}, got {mode!r}")
     name = _check_reviewer(reviewer, ws)
     db_path = WorkspacePaths(Path(ws_root)).db
     with closing(open_db(db_path)) as conn:
-        queue = build_queue(conn, ws, seed=seed)
+        build = build_ad_queue if mode == "ads" else build_queue
+        queue = build(conn, ws, seed=seed, questions=only_questions, max_ads=max_ads)
     try:
-        return ReviewServer(db_path, ws, reviewer=name, queue=queue, port=port, questions=questions)
+        return ReviewServer(
+            db_path, ws, reviewer=name, queue=queue, port=port, questions=questions,
+            mode=mode, only_questions=only_questions,
+        )
     except OSError as e:
         raise UserError(f"can't start the review server on {HOST}:{port}: {e.strerror or e}") from e
 
@@ -393,13 +625,27 @@ def serve(
     open_browser: bool = True,
     port: int = 0,
     questions: Mapping[str, Mapping[str, Any]] | None = None,
+    mode: str = "ads",
+    only_questions: Collection[str] | None = None,
+    max_ads: int | None = None,
     out: Callable[[str], None] = print,
 ) -> None:
     """Run a review session until Ctrl-C. Prints the URL (it holds the session token)."""
-    server = make_server(ws_root, ws, reviewer=reviewer, port=port, questions=questions)
+    server = make_server(
+        ws_root, ws, reviewer=reviewer, port=port, questions=questions,
+        mode=mode, only_questions=only_questions, max_ads=max_ads,
+    )
     try:
         out(f"Review page: {server.url}")
-        out(f"{len(server.queue)} judgments queued (capacity {capacity(ws)}). Press Ctrl-C to stop.")
+        if mode == "ads":
+            n, rows = server.ad_count, len(server.judgment_ids)
+            out(
+                f"{n} ad{'s' if n != 1 else ''} queued, {rows} answer{'s' if rows != 1 else ''} to review "
+                f"(capacity {ad_capacity(ws)} answers at ~{SECONDS_PER_ROW} s each, about {-(-rows * SECONDS_PER_ROW // 60)} min). "
+                "Press Ctrl-C to stop."
+            )
+        else:
+            out(f"{len(server.queue)} judgments queued (capacity {capacity(ws)}). Press Ctrl-C to stop.")
         if open_browser:
             webbrowser.open(server.url)
         try:

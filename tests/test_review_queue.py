@@ -4,7 +4,15 @@ import pytest
 
 from adsaudit.config.schema import Workspace
 from adsaudit.db.connection import database
-from adsaudit.review.queue import SECONDS_PER_JUDGMENT, build_queue, capacity
+from adsaudit.review.queue import (
+    FOCUS_QUESTIONS,
+    SECONDS_PER_JUDGMENT,
+    SECONDS_PER_ROW,
+    ad_capacity,
+    build_ad_queue,
+    build_queue,
+    capacity,
+)
 from tests.review_data import (
     WORKSPACE,
     add_ad,
@@ -133,3 +141,107 @@ def test_choice_judgments_are_queued_too(conn):
     v, s = _unit(conn, 1)
     j = add_judgment(conn, v, "hook", "hook_type", choice_answer("stat", {"stat": 0.7, "question": 0.3}), state_sha256=s)
     assert build_queue(conn, _ws(), seed=1) == [j]
+
+
+# -- ad view: one screen per creative unit ------------------------------------------------------
+
+
+def _ad(conn, n, *, brand="Acme Data", platform="linkedin", qids=("hook_type", "names_pain"), **kw):
+    variant, state = _unit(conn, n, platform=platform, brand=brand)
+    return variant, [_judge(conn, variant, state, qid=q, **kw) for q in qids]
+
+
+def test_ad_capacity_is_minutes_at_eight_seconds_per_row():
+    assert SECONDS_PER_ROW == 8
+    assert ad_capacity(_ws(45)) == 337
+    assert ad_capacity(_ws(1)) == 7
+    assert ad_capacity(_ws(0)) == 0
+
+
+def test_focus_list_is_exactly_the_eight_questions():
+    assert FOCUS_QUESTIONS == (
+        "hook_type", "primary_pain", "main_promise", "offer_type",
+        "proof_in_copy", "primary_persona", "awareness_stage", "tone",
+    )
+
+
+def test_ad_queue_groups_judgments_by_unit(conn):
+    v1, j1 = _ad(conn, 1)
+    v2, j2 = _ad(conn, 2)
+    queue = build_ad_queue(conn, _ws(), seed=1)
+    assert sorted((a.unit_id, tuple(a.judgment_ids)) for a in queue) == sorted([(v1, tuple(j1)), (v2, tuple(j2))])
+
+
+def test_ad_queue_only_current_unreviewed_judgments(conn):
+    v, state = _unit(conn, 1)
+    current = _judge(conn, v, state, qid="a")
+    _judge(conn, v, "0" * 64, qid="stale")
+    done = _judge(conn, v, state, qid="b")
+    skipped = _judge(conn, v, state, qid="c")
+    add_review(conn, done, "confirm")
+    add_review(conn, skipped, "skip")
+    old = add_variant(conn, "linkedin:1", 1, current=False)
+    _judge(conn, old, add_element(conn, old, "hook", {"hook_text": "Old"}), qid="a")
+    [item] = build_ad_queue(conn, _ws(), seed=1)
+    assert item.unit_id == v and item.judgment_ids == [current, skipped]
+
+
+def test_ad_queue_question_filter_matches_ids_and_per_option_ids(conn):
+    v, state = _unit(conn, 1)
+    keep = _judge(conn, v, state, qid="hook_type")
+    per_option = _judge(conn, v, state, qid="pains_present.high_cost")
+    _judge(conn, v, state, qid="names_pain")
+    [item] = build_ad_queue(conn, _ws(), seed=1, questions=["hook_type", "pains_present"])
+    assert item.judgment_ids == [keep, per_option]
+    v2, _ = _ad(conn, 2, qids=("names_pain",))
+    assert [a.unit_id for a in build_ad_queue(conn, _ws(), seed=1, questions=["hook_type"])] == [v]
+
+
+def test_ad_queue_capacity_counts_rows_and_keeps_whole_ads(conn):
+    for n in range(5):
+        _ad(conn, n, qids=("a", "b", "c"))
+    queue = build_ad_queue(conn, _ws(1), seed=1)  # 7 rows fit: two whole ads of 3
+    assert len(queue) == 2
+    assert all(len(a.judgment_ids) == 3 for a in queue)
+
+
+def test_ad_queue_always_holds_one_ad_even_if_it_overflows(conn):
+    _ad(conn, 1, qids=tuple(f"q{i}" for i in range(10)))
+    assert len(build_ad_queue(conn, _ws(1), seed=1)) == 1
+    assert build_ad_queue(conn, _ws(0), seed=1) == []
+
+
+def test_ads_cap_is_stratified_across_brands(conn):
+    acme = [_ad(conn, n)[0] for n in range(6)]
+    globex = [_ad(conn, 100 + n, brand="Globex Leads")[0] for n in range(2)]
+    for seed in range(5):
+        queue = build_ad_queue(conn, _ws(), seed=seed, max_ads=2)
+        units = [a.unit_id for a in queue]
+        assert len(units) == 2
+        assert len(set(units) & set(acme)) == 1 and len(set(units) & set(globex)) == 1
+
+
+def test_ad_queue_puts_ads_with_human_routed_judgments_first_within_a_brand(conn):
+    plain = [_ad(conn, n)[0] for n in range(4)]
+    routed, _ = _ad(conn, 50, routed_to="human")
+    queue = build_ad_queue(conn, _ws(), seed=3)
+    assert queue[0].unit_id == routed
+    assert {a.unit_id for a in queue[1:]} == set(plain)
+
+
+def test_ad_queue_is_seeded(conn):
+    for n in range(10):
+        _ad(conn, n, brand="Acme Data" if n % 2 else "Globex Leads")
+    ids = lambda s: [a.unit_id for a in build_ad_queue(conn, _ws(), seed=s)]  # noqa: E731
+    assert ids(3) == ids(3)
+    assert len({tuple(ids(k)) for k in range(6)}) > 1
+
+
+def test_card_queue_honours_question_filter_and_ads_cap(conn):
+    v1, (a1, _) = _ad(conn, 1)
+    _ad(conn, 2, brand="Globex Leads")
+    _ad(conn, 3)
+    queue = build_queue(conn, _ws(), seed=1, questions=["hook_type"])
+    assert len(queue) == 3 and a1 in queue
+    capped = build_queue(conn, _ws(), seed=1, max_ads=2)
+    assert len(capped) == 4

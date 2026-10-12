@@ -29,6 +29,7 @@ from adsaudit.ops.manifest import finish_run, start_run
 from adsaudit.ops.status import build_status
 from adsaudit.packs import HOOK_CANDIDATE_ID, load_packs
 from adsaudit.paths import WorkspacePaths, resolve_workspace
+from adsaudit.review.queue import FOCUS_QUESTIONS
 from adsaudit.review.server import serve
 from adsaudit.sources.csv_import import csv_to_raw
 from adsaudit.stages.eval import run_eval
@@ -296,11 +297,20 @@ def _question_texts(names: list[str]) -> dict[str, dict]:
 
 def cmd_review(args: argparse.Namespace, out: Console) -> int:
     paths, ws = _load(args)
+    texts = _question_texts(ws.packs)
+    only = list(FOCUS_QUESTIONS) if args.focus else args.questions
+    if only is not None:
+        known = set(texts) | {qid.split(".", 1)[0] for qid in texts}
+        if unknown := [q for q in only if q not in known]:
+            raise UserError(f"unknown question ids for --questions: {', '.join(unknown)}")
     serve(
         paths.root, ws,
         reviewer=args.reviewer,
         open_browser=not args.no_browser,
-        questions=_question_texts(ws.packs),
+        questions=texts,
+        mode=args.mode,
+        only_questions=only,
+        max_ads=args.ads,
         out=lambda line: _say(out, line),
     )
     return 0
@@ -329,6 +339,13 @@ def cmd_eval(args: argparse.Namespace, out: Console) -> int:
     for line in report.summary_lines():
         _say(out, line)
     return 0
+
+
+def _id_list(text: str) -> list[str]:
+    ids = [part.strip() for part in text.split(",") if part.strip()]
+    if not ids:
+        raise argparse.ArgumentTypeError("give at least one question id, comma-separated")
+    return ids
 
 
 def _positive_int(text: str) -> int:
@@ -400,6 +417,14 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_review.add_argument("--reviewer", metavar="NAME", help="your name on the reviews (default: digest_owner)")
     p_review.add_argument("--no-browser", action="store_true", help="print the URL instead of opening a browser")
+    p_review.add_argument(
+        "--mode", choices=("ads", "cards"), default="ads",
+        help="ads: one ad per screen with all its answers (default); cards: one answer per screen",
+    )
+    which = p_review.add_mutually_exclusive_group()
+    which.add_argument("--questions", type=_id_list, metavar="IDS", help="review only these question ids (comma-separated)")
+    which.add_argument("--focus", action="store_true", help="review only: " + ", ".join(FOCUS_QUESTIONS))
+    p_review.add_argument("--ads", type=_positive_int, metavar="N", help="at most N ads this session, spread across brands")
     p_review.set_defaults(func=cmd_review)
 
     p_eval = sub.add_parser(
