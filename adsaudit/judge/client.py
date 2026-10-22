@@ -172,9 +172,11 @@ class _Secret:
         return text
 
 
-def _post(endpoint: str, secret: _Secret, data: bytes, timeout: float) -> Any:
+def _post(endpoint: str, secret: _Secret, data: bytes, timeout: float, extra_headers: dict | None = None) -> Any:
     """The only place the key is revealed: build the header and send."""
     headers = {"Authorization": f"Bearer {secret.reveal()}", "Content-Type": "application/json"}
+    if extra_headers:
+        headers.update(extra_headers)
     return requests.post(endpoint, headers=headers, data=data, timeout=timeout)
 
 
@@ -291,14 +293,42 @@ def _error_message(resp: Any) -> str:
     return str(message if message else resp.text)
 
 
-def _serialize_body(model: str, state: Any, questions: dict) -> bytes:
+def _serialize_body(model: str, state: Any, questions: dict, assets: dict | None = None) -> bytes:
+    body = {"model": model, "state": state, "questions": questions}
+    if assets:
+        body["assets"] = {key: asset.to_api() for key, asset in assets.items()}
     try:
-        text = json.dumps({"model": model, "state": state, "questions": questions}, allow_nan=False)
+        text = json.dumps(body, allow_nan=False)
     except (TypeError, ValueError, RecursionError) as exc:
         raise JevValidationError(
             f"Request is not plain JSON (no NaN/infinity, nesting not too deep): {_truncate(exc)}"
         ) from exc
     return text.encode("utf-8")
+
+
+MAX_BODY_BYTES = 32 * 1024 * 1024
+
+
+def _check_assets(state: Any, questions: dict, assets: dict | None) -> dict | None:
+    """Validate image assets; returns the extra headers to send, or None without images."""
+    if not assets:
+        return None
+    from adsaudit.judge import images  # lazy: images imports this module's errors
+
+    if not isinstance(assets, dict):
+        raise JevValidationError(f"assets must be a dict of key -> ImageAsset, got {type(assets).__name__}")
+    try:
+        referenced = json.dumps([state, questions], allow_nan=False)
+    except (TypeError, ValueError, RecursionError) as exc:
+        raise JevValidationError(f"Request is not plain JSON: {_truncate(exc)}") from exc
+    images.check_asset_keys(assets, referenced)
+    name, value = images.IMAGES_HEADER
+    return {name: value}
+
+
+def _asset_fingerprint(assets: dict | None) -> list:
+    """Cache-key form of the assets: key, format and sha256 only, never the bytes."""
+    return sorted([key, asset.format, asset.sha256] for key, asset in (assets or {}).items())
 
 
 def _clean(secret: _Secret, text: Any) -> str:
@@ -327,6 +357,7 @@ def call_jev(
     max_retries: int = 4,
     timeout: float = 30,
     sleep: Callable[[float], None] = time.sleep,
+    assets: dict | None = None,
 ) -> JevResult:
     """One Jev call with retries. Raises per the exception contract in the module docstring.
 
@@ -350,7 +381,10 @@ def call_jev(
         # Never echo the key, not even a fragment: it may be a real key with a stray newline.
         raise JevAuthError(f"API key contains invalid characters (check {cfg['env_var']} for whitespace or quotes)")
 
-    data = _serialize_body(cfg["model"], state, questions)
+    extra_headers = _check_assets(state, questions, assets)
+    data = _serialize_body(cfg["model"], state, questions, assets)
+    if assets and len(data) > MAX_BODY_BYTES:
+        raise JevValidationError(f"request body is {len(data)} bytes; the limit is {MAX_BODY_BYTES} (32 MiB)")
     started = time.monotonic()
     last_error = "no attempt made"
 
@@ -358,7 +392,7 @@ def call_jev(
         retry_after = None
         header_rejected = False
         try:
-            resp = _post(cfg["endpoint"], secret, data, timeout)
+            resp = _post(cfg["endpoint"], secret, data, timeout, extra_headers)
         except (requests.exceptions.InvalidHeader, UnicodeError):
             # These messages can quote the Authorization header. Bind nothing and raise only after
             # the except block has exited, so the new error's __context__ can't reach the original.
@@ -444,7 +478,12 @@ def cached_call(
     validate_questions(questions)
     name = resolve_provider(provider)
     try:
-        key = cache_key("jev", CACHE_SCHEMA, PROVIDERS[name]["model"], state, questions)
+        assets = kwargs.get("assets")
+        if assets:
+            _check_assets(state, questions, assets)
+            key = cache_key("jev", CACHE_SCHEMA, PROVIDERS[name]["model"], state, questions, _asset_fingerprint(assets))
+        else:
+            key = cache_key("jev", CACHE_SCHEMA, PROVIDERS[name]["model"], state, questions)
     except ValueError as exc:
         raise JevValidationError(str(exc)) from exc
     stored = cache.get(key)
