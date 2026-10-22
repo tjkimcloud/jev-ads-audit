@@ -26,6 +26,8 @@
     {
       "body": "$0 per record. Unlimited verified contacts for your whole sales team.",
       "headline": "Verified data, flat price",
+      "headlines": [],
+      "sender": null,
       "description": null,
       "cta_text": "Learn More",
       "display_url": null,

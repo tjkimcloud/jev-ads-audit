@@ -25,6 +25,8 @@
     {
       "body": null,
       "headline": "Verified B2B Contact Data | No Credit Limits | Try Acme Data Free",
+      "headlines": [],
+      "sender": null,
       "description": "Direct dials and emails re-verified every 30 days. 98% accuracy guaranteed.",
       "cta_text": null,
       "display_url": "acme-data.example/pricing",
@@ -35,6 +37,8 @@
     {
       "body": null,
       "headline": "Acme Data Contact Database | Unlimited Exports | Start Today",
+      "headlines": [],
+      "sender": null,
       "description": "Flat pricing for the whole team. Sync to your CRM in minutes.",
       "cta_text": null,
       "display_url": "acme-data.example/pricing",

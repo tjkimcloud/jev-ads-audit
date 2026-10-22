@@ -26,6 +26,8 @@
     {
       "body": "Everything your sales team needs, in one verified database.",
       "headline": "Acme Data",
+      "headlines": [],
+      "sender": null,
       "description": null,
       "cta_text": "Sign Up",
       "display_url": null,

@@ -25,6 +25,8 @@
     {
       "body": null,
       "headline": "Initech Intel: technographic data",
+      "headlines": [],
+      "sender": null,
       "description": "See the tech stack of any company.",
       "cta_text": "Learn more",
       "display_url": null,

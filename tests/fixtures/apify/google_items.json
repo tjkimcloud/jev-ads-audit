@@ -1,0 +1,439 @@
+[
+  {
+    "adLibraryUrl": "https://example.invalid/advertiser/AR00000000000000000002/creative/CR00000000000000000001",
+    "advertiserId": "AR00000000000000000002",
+    "advertiserName": "Globex Leads LLC",
+    "creativeId": "CR00000000000000000001",
+    "firstShown": "2026-07-04",
+    "format": "IMAGE",
+    "lastShown": "2026-10-17",
+    "numServedDays": 105,
+    "previewUrl": "https://example.invalid/globex/g-preview-1",
+    "regionStats": [
+      {
+        "regionCode": "US",
+        "regionName": "United States",
+        "firstShown": "2026-07-04",
+        "lastShown": "2026-10-17",
+        "impressions": {
+          "lowerBound": 1000,
+          "upperBound": 2000
+        },
+        "surfaceServingStats": [
+          {
+            "surfaceCode": "YOUTUBE",
+            "surfaceName": "Youtube",
+            "impressions": {
+              "lowerBound": 0,
+              "upperBound": 1000
+            }
+          },
+          {
+            "surfaceCode": "SEARCH",
+            "surfaceName": "Search",
+            "impressions": {
+              "lowerBound": 0,
+              "upperBound": 1000
+            }
+          }
+        ]
+      }
+    ],
+    "startUrl": "https://example.invalid/advertiser/AR00000000000000000002?region=US",
+    "targeting": {
+      "targetingCategory": {
+        "demographics": {
+          "1": true,
+          "2": false
+        },
+        "geography": {
+          "1": true,
+          "2": true
+        },
+        "contextual": {
+          "1": true,
+          "2": true
+        },
+        "advertiserList": {
+          "1": false,
+          "2": true
+        }
+      }
+    },
+    "variations": [
+      {
+        "clickUrl": "https://example.invalid/globex/trial",
+        "cta": "SIGN UP",
+        "description": "Verified contact data, no credit limits.",
+        "imageUrl": "https://example.invalid/globex/g-1.png"
+      },
+      {
+        "clickUrl": "https://example.invalid/globex/trial",
+        "cta": "SIGN UP",
+        "description": "Verified contact data, no credit limits.",
+        "imageUrl": "https://example.invalid/globex/g-2.png"
+      }
+    ]
+  },
+  {
+    "adLibraryUrl": "https://example.invalid/advertiser/AR00000000000000000002/creative/CR00000000000000000002",
+    "advertiserId": "AR00000000000000000002",
+    "advertiserName": "Globex Leads LLC",
+    "creativeId": "CR00000000000000000002",
+    "firstShown": "2026-07-04",
+    "format": "TEXT",
+    "lastShown": "2026-10-17",
+    "numServedDays": 105,
+    "previewUrl": "https://example.invalid/globex/g-preview-1",
+    "regionStats": [
+      {
+        "regionCode": "US",
+        "regionName": "United States",
+        "firstShown": "2026-07-04",
+        "lastShown": "2026-10-17",
+        "impressions": {
+          "lowerBound": 1000,
+          "upperBound": 2000
+        },
+        "surfaceServingStats": [
+          {
+            "surfaceCode": "SEARCH",
+            "surfaceName": "Search",
+            "impressions": {
+              "lowerBound": 0,
+              "upperBound": 1000
+            }
+          }
+        ]
+      }
+    ],
+    "startUrl": "https://example.invalid/advertiser/AR00000000000000000002?region=US",
+    "targeting": {
+      "targetingCategory": {
+        "demographics": {
+          "1": true,
+          "2": false
+        },
+        "geography": {
+          "1": true,
+          "2": true
+        },
+        "contextual": {
+          "1": true,
+          "2": true
+        },
+        "advertiserList": {
+          "1": false,
+          "2": true
+        }
+      }
+    },
+    "variations": [
+      {
+        "clickUrl": "https://example.invalid/globex/vs",
+        "cta": null,
+        "description": "Compare Globex Leads with the rest.",
+        "imageUrl": "https://example.invalid/globex/g-text-render.png",
+        "headline": "Globex Leads | Contact Data"
+      }
+    ]
+  },
+  {
+    "adLibraryUrl": "https://example.invalid/advertiser/AR00000000000000000002/creative/CR00000000000000000003",
+    "advertiserId": "AR00000000000000000002",
+    "advertiserName": "Globex Leads LLC",
+    "creativeId": "CR00000000000000000003",
+    "firstShown": "2026-07-04",
+    "format": "VIDEO",
+    "lastShown": "2026-10-17",
+    "numServedDays": 105,
+    "previewUrl": "https://example.invalid/globex/g-preview-1",
+    "regionStats": [
+      {
+        "regionCode": "US",
+        "regionName": "United States",
+        "firstShown": "2026-07-04",
+        "lastShown": "2026-10-17",
+        "impressions": {
+          "lowerBound": 1000,
+          "upperBound": 2000
+        },
+        "surfaceServingStats": [
+          {
+            "surfaceCode": "YOUTUBE",
+            "surfaceName": "Youtube",
+            "impressions": {
+              "lowerBound": 0,
+              "upperBound": 1000
+            }
+          }
+        ]
+      },
+      {
+        "regionCode": "GB",
+        "regionName": "United Kingdom",
+        "firstShown": "2026-07-04",
+        "lastShown": "2026-10-17",
+        "impressions": {
+          "lowerBound": 1000,
+          "upperBound": 2000
+        },
+        "surfaceServingStats": [
+          {
+            "surfaceCode": "YOUTUBE",
+            "surfaceName": "Youtube",
+            "impressions": {
+              "lowerBound": 0,
+              "upperBound": 1000
+            }
+          }
+        ]
+      }
+    ],
+    "startUrl": "https://example.invalid/advertiser/AR00000000000000000002?region=US",
+    "targeting": {
+      "targetingCategory": {
+        "demographics": {
+          "1": true,
+          "2": false
+        },
+        "geography": {
+          "1": true,
+          "2": true
+        },
+        "contextual": {
+          "1": true,
+          "2": true
+        },
+        "advertiserList": {
+          "1": false,
+          "2": true
+        }
+      }
+    },
+    "variations": [
+      {
+        "clickUrl": "https://example.invalid/globex/demo",
+        "cta": "WATCH",
+        "description": null,
+        "imageUrl": "https://example.invalid/globex/g-video-thumb.jpg",
+        "videoUrl": "https://example.invalid/globex/g-video.mp4"
+      }
+    ]
+  },
+  {
+    "adLibraryUrl": "https://example.invalid/advertiser/AR00000000000000000002/creative/CR00000000000000000004",
+    "advertiserId": "AR00000000000000000002",
+    "advertiserName": "Globex Leads LLC",
+    "creativeId": "CR00000000000000000004",
+    "firstShown": "2026-07-04",
+    "format": "IMAGE",
+    "lastShown": "2026-10-17",
+    "numServedDays": 105,
+    "previewUrl": "https://example.invalid/globex/g-preview-1",
+    "regionStats": [
+      {
+        "regionCode": "US",
+        "regionName": "United States",
+        "firstShown": "2026-07-04",
+        "lastShown": "2026-10-17",
+        "impressions": {
+          "lowerBound": 1000,
+          "upperBound": 2000
+        },
+        "surfaceServingStats": [
+          {
+            "surfaceCode": "YOUTUBE",
+            "surfaceName": "Youtube",
+            "impressions": {
+              "lowerBound": 0,
+              "upperBound": 1000
+            }
+          },
+          {
+            "surfaceCode": "SEARCH",
+            "surfaceName": "Search",
+            "impressions": {
+              "lowerBound": 0,
+              "upperBound": 1000
+            }
+          }
+        ]
+      }
+    ],
+    "startUrl": "https://example.invalid/advertiser/AR00000000000000000002?region=US",
+    "targeting": {
+      "targetingCategory": {
+        "demographics": {
+          "1": true,
+          "2": false
+        },
+        "geography": {
+          "1": true,
+          "2": true
+        },
+        "contextual": {
+          "1": true,
+          "2": true
+        },
+        "advertiserList": {
+          "1": false,
+          "2": true
+        }
+      }
+    },
+    "variations": []
+  },
+  {
+    "adLibraryUrl": "https://example.invalid/advertiser/AR00000000000000000002/creative/CR00000000000000000001",
+    "advertiserId": "AR99999999999999999999",
+    "advertiserName": "Globex Leads LLC",
+    "creativeId": "CR00000000000000000005",
+    "firstShown": "2026-07-04",
+    "format": "IMAGE",
+    "lastShown": "2026-10-17",
+    "numServedDays": 105,
+    "previewUrl": "https://example.invalid/globex/g-preview-1",
+    "regionStats": [
+      {
+        "regionCode": "US",
+        "regionName": "United States",
+        "firstShown": "2026-07-04",
+        "lastShown": "2026-10-17",
+        "impressions": {
+          "lowerBound": 1000,
+          "upperBound": 2000
+        },
+        "surfaceServingStats": [
+          {
+            "surfaceCode": "YOUTUBE",
+            "surfaceName": "Youtube",
+            "impressions": {
+              "lowerBound": 0,
+              "upperBound": 1000
+            }
+          },
+          {
+            "surfaceCode": "SEARCH",
+            "surfaceName": "Search",
+            "impressions": {
+              "lowerBound": 0,
+              "upperBound": 1000
+            }
+          }
+        ]
+      }
+    ],
+    "startUrl": "https://example.invalid/advertiser/AR00000000000000000002?region=US",
+    "targeting": {
+      "targetingCategory": {
+        "demographics": {
+          "1": true,
+          "2": false
+        },
+        "geography": {
+          "1": true,
+          "2": true
+        },
+        "contextual": {
+          "1": true,
+          "2": true
+        },
+        "advertiserList": {
+          "1": false,
+          "2": true
+        }
+      }
+    },
+    "variations": [
+      {
+        "clickUrl": "https://example.invalid/globex/trial",
+        "cta": "SIGN UP",
+        "description": "Verified contact data, no credit limits.",
+        "imageUrl": "https://example.invalid/globex/g-1.png"
+      },
+      {
+        "clickUrl": "https://example.invalid/globex/trial",
+        "cta": "SIGN UP",
+        "description": "Verified contact data, no credit limits.",
+        "imageUrl": "https://example.invalid/globex/g-2.png"
+      }
+    ]
+  },
+  {
+    "adLibraryUrl": "https://example.invalid/advertiser/AR00000000000000000002/creative/CR00000000000000000001",
+    "advertiserId": "AR00000000000000000002",
+    "advertiserName": "Globex Leads LLC",
+    "creativeId": null,
+    "firstShown": "2026-07-04",
+    "format": "IMAGE",
+    "lastShown": "2026-10-17",
+    "numServedDays": 105,
+    "previewUrl": "https://example.invalid/globex/g-preview-1",
+    "regionStats": [
+      {
+        "regionCode": "US",
+        "regionName": "United States",
+        "firstShown": "2026-07-04",
+        "lastShown": "2026-10-17",
+        "impressions": {
+          "lowerBound": 1000,
+          "upperBound": 2000
+        },
+        "surfaceServingStats": [
+          {
+            "surfaceCode": "YOUTUBE",
+            "surfaceName": "Youtube",
+            "impressions": {
+              "lowerBound": 0,
+              "upperBound": 1000
+            }
+          },
+          {
+            "surfaceCode": "SEARCH",
+            "surfaceName": "Search",
+            "impressions": {
+              "lowerBound": 0,
+              "upperBound": 1000
+            }
+          }
+        ]
+      }
+    ],
+    "startUrl": "https://example.invalid/advertiser/AR00000000000000000002?region=US",
+    "targeting": {
+      "targetingCategory": {
+        "demographics": {
+          "1": true,
+          "2": false
+        },
+        "geography": {
+          "1": true,
+          "2": true
+        },
+        "contextual": {
+          "1": true,
+          "2": true
+        },
+        "advertiserList": {
+          "1": false,
+          "2": true
+        }
+      }
+    },
+    "variations": [
+      {
+        "clickUrl": "https://example.invalid/globex/trial",
+        "cta": "SIGN UP",
+        "description": "Verified contact data, no credit limits.",
+        "imageUrl": "https://example.invalid/globex/g-1.png"
+      },
+      {
+        "clickUrl": "https://example.invalid/globex/trial",
+        "cta": "SIGN UP",
+        "description": "Verified contact data, no credit limits.",
+        "imageUrl": "https://example.invalid/globex/g-2.png"
+      }
+    ]
+  }
+]

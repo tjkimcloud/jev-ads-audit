@@ -25,6 +25,8 @@
     {
       "body": null,
       "headline": "Clean Your CRM Data | Free Data Audit | Acme Data",
+      "headlines": [],
+      "sender": null,
       "description": "See how many of your contacts are out of date. Free, in two minutes.",
       "cta_text": null,
       "display_url": "acme-data.example/audit",

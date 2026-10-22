@@ -25,6 +25,8 @@
     {
       "body": "50 free leads. No card needed.",
       "headline": "Start free",
+      "headlines": [],
+      "sender": null,
       "description": null,
       "cta_text": "Sign Up",
       "display_url": null,
@@ -48,6 +50,8 @@
     {
       "body": "Your next 50 customers are already looking. Find them free.",
       "headline": "Start free",
+      "headlines": [],
+      "sender": null,
       "description": null,
       "cta_text": "Sign Up",
       "display_url": null,

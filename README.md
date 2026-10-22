@@ -2,7 +2,7 @@
 
 adsaudit collects public ads from LinkedIn, Meta, Google and ChatGPT, describes each creative, checks the landing page it points to, and uses Jev (TypeSafe's decision model) for fast, typed judgments on every element. The goal is competitor ad intelligence you can sort, filter and export, with the judgment calls made consistently.
 
-**Status:** B1-A: data model, element finding, question packs, Jev judging, review page, eval and CSV import are in place, on top of the B0 foundations (workspace config, database, cost estimates, CSV export, privacy guards). Collection adapters arrive next; until then, ads come in as raw JSON records or through `import-csv`.
+**Status:** B1-A: data model, element finding, question packs, Jev judging, review page, eval and CSV import are in place, on top of the B0 foundations (workspace config, database, cost estimates, CSV export, privacy guards). B1-B adds collection from the LinkedIn, Meta and Google ad libraries through Apify (see [Collection](#collection)); ads can also come in as raw JSON records or through `import-csv`.
 
 ## Quickstart (no keys needed)
 
@@ -48,7 +48,9 @@ Keys go in `.env` (or your keychain), never in `workspace.yaml`. Set one Jev key
 | `init <name> [--demo]` | Create a new workspace under `workspaces/`. `--demo` also copies 60 synthetic Acme ads into its `raw/` folder. |
 | `status` | Show what the workspace holds and its current state. |
 | `estimate [--pilot]` | Estimate cost before a run. Estimates are padded 25% and list their assumptions. `--pilot` sizes a small trial run. |
-| `run --stages normalize,media,elements,concepts,judge [--raw DIR] [--mode pilot\|full] [--limit N] [--dry-run] [--yes]` | Run pipeline stages in order under one recorded run. Raw records come from `<workspace>/raw` unless `--raw` is given. Before judging it shows the Jev estimate and asks when it is above `budgets.confirm_above_usd` (`--yes` skips the question). `--dry-run` plans the judge stage without calling Jev. |
+| `resolve [--brands LIST] [--channels LIST] [--all]` | Confirm each unverified advertiser ID by eye: prints its public ad library page, asks y/n, and writes `verified: true` into `workspace.yaml` (comments kept). Only verified IDs are collected. |
+| `collect [--channels LIST] [--brands LIST] [--mode pilot\|full] [--dry-run] [--yes] [--ignore-canary]` | Collect ads from the ad libraries (paid, needs `APIFY_TOKEN`), then run normalize and media on them. See [Collection](#collection). |
+| `run --stages collect,normalize,media,elements,concepts,judge [--raw DIR] [--mode pilot\|full] [--limit N] [--dry-run] [--yes]` | Run pipeline stages in order under one recorded run. Raw records come from `<workspace>/raw` unless `--raw` is given. Before judging it shows the Jev estimate and asks when it is above `budgets.confirm_above_usd` (`--yes` skips the question). `--dry-run` plans the judge stage without calling Jev. |
 | `media [--limit N]` | Download each current ad image (images, carousel cards, document pages, logos, video posters) and store a Jev-ready JPEG plus a thumbnail under `<workspace>/media/` (gitignored). Public addresses only, one request per second per host, 20 MB and 20 s per image. Already prepared images are skipped; failures are logged with the host only. Same as `run --stages media`. |
 | `concepts` | Group repeated creatives into concepts: current variants of one brand and platform whose copy is identical, or nearly identical (word 3-shingle Jaccard of at least 0.85, with images within 8 bits of dHash when both are hashed), become one concept represented by its earliest-collected variant. Free, offline, rebuilt in full each time; prints variants and concepts per brand. Same as `run --stages concepts`. Rerun it after `normalize` so new ads are grouped. |
 | `import-csv FILE --platform P [--out DIR]` | Turn a CSV of ads (one row per variant) into raw records for `run --stages normalize`. Writes to `<workspace>/raw` by default. |
@@ -111,6 +113,25 @@ uv run adsaudit -w workspaces/acme review --mode cards       # the older one-ans
 `--ads N` spreads the ads evenly across brands (for example Acme Data and Globex Leads). A session fits in `review_capacity_minutes` from `workspace.yaml`, at about 8 seconds per answer in ad view and 20 seconds per answer in card mode. It always holds whole ads, and whatever doesn't fit carries over to the next session. Answers you have already confirmed or corrected don't come back.
 
 `ADSAUDIT_LIVE=1 uv run pytest tests/live -s` runs an opt-in check against the real Jev API (needs a key, costs well under a cent). The default test run and CI skip it.
+
+## Collection
+
+`collect` pulls each brand's ads from the public ad libraries through [Apify](https://apify.com) actors: LinkedIn (`memo23/linkedin-ads-scraper`), Meta outside the EU (`apify/facebook-ads-scraper`) and the Google Ads Transparency Center (`silva95gustavo/google-ads-scraper`). [docs/providers/apify.md](docs/providers/apify.md) lists what each actor returns, how it's mapped and what to verify on the first live run.
+
+```bash
+uv run adsaudit -w workspaces/my-brand resolve                 # confirm advertiser IDs by eye
+uv run adsaudit -w workspaces/my-brand collect --dry-run       # the plan and its estimate, no calls
+uv run adsaudit -w workspaces/my-brand collect --channels meta --brands "Globex Leads"
+uv run adsaudit -w workspaces/my-brand run --stages collect,normalize,media,elements,judge
+```
+
+- **Key:** `APIFY_TOKEN` in `.env`. Set `providers` in `workspace.yaml` to `apify` for `linkedin`, `meta_us` and `google`. Meta's EU library API (`meta_eu: meta_api`) and SerpApi for Google have no collector yet; `collect` lists them as not collected.
+- **IDs:** LinkedIn needs the numeric company ID, Meta the numeric page ID, Google the `AR...` advertiser ID. Only IDs marked `verified: true` are collected; the rest are listed and skipped.
+- **Sample:** per brand, per channel, per region (Meta and Google; EU countries share one unit), from `sampling` for the mode. Meta's `all` is capped at 37 active ads. LinkedIn and Google ads last seen before `lookback_months` are left out.
+- **Cost:** pay per ad, roughly $1.50 (LinkedIn), $5.80 (Meta) and $1.90 (Google) per 1,000 ads on Apify's free plan, less on paid plans. `collect` shows the estimate first and asks when it's above `budgets.confirm_above_usd`. Each batch reserves its cost under `budgets.per_run_usd.apify` and records what Apify reports it cost; the cap stops a run before it's passed.
+- **Output:** raw records in `<workspace>/raw/<run_id>/`, then normalize and media run on them. Items that can't be mapped and provider runs that fail are logged in `failures` (`status` shows them). Available vs collected counts per brand, channel and region go to `<workspace>/collect/<run_id>.json`.
+- **Canary:** if a key field (copy, headline, CTA, link, media, start date) comes back empty far more often than in the previous collection, the provider's output probably changed. A moderate jump warns; a big one stops before normalize. Check the raw files, then rerun with `--ignore-canary` if the data is right.
+- **Terms:** ad libraries and Apify actors have their own terms of service. adsaudit only reads public ad library pages through the provider you configure; you are responsible for using each source within its terms.
 
 ## Privacy
 

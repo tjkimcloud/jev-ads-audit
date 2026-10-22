@@ -1,4 +1,4 @@
-"""Command line: `adsaudit [-w WORKSPACE] {init,status,estimate,run,media,import-csv,review,eval,search,dashboard,export}`.
+"""Command line: `adsaudit [-w WORKSPACE] {init,status,estimate,resolve,collect,run,media,import-csv,review,eval,search,dashboard,export}`.
 
 Exit codes: 0 ok, 1 internal failure (e.g. a migration could not be applied), 2 something the
 user can fix (bad config, missing workspace, foreign database, bad arguments), 3 `search`
@@ -21,6 +21,7 @@ from rich.console import Console
 from rich.table import Table
 
 from adsaudit.config.loader import load_workspace
+from adsaudit.config.resolve import resolve_ids
 from adsaudit.config.schema import Workspace
 from adsaudit.dashboard.build import COUNT_MODES, DEFAULT_MAX_IMAGES, build_dashboard
 from adsaudit.db.connection import MigrationError, database, transaction
@@ -281,8 +282,36 @@ def cmd_run(args: argparse.Namespace, out: Console) -> int:
         limit=args.limit,
         dry_run=args.dry_run,
         yes=args.yes,
+        channels=args.channels,
+        brands=args.brands,
+        ignore_canary=args.ignore_canary,
     )
     run_pipeline(paths, ws, opts, confirm=_ask, out=lambda line: _say(out, line))
+    return 0
+
+
+COLLECT_STAGES = ("collect", "normalize", "media")
+
+
+def cmd_collect(args: argparse.Namespace, out: Console) -> int:
+    paths, ws = _load(args)
+    opts = RunOptions(
+        stages=COLLECT_STAGES,
+        mode=args.mode,
+        dry_run=args.dry_run,
+        yes=args.yes,
+        channels=args.channels,
+        brands=args.brands,
+        ignore_canary=args.ignore_canary,
+    )
+    run_pipeline(paths, ws, opts, confirm=_ask, out=lambda line: _say(out, line))
+    return 0
+
+
+def cmd_resolve(args: argparse.Namespace, out: Console) -> int:
+    paths, ws = _load(args)
+    resolve_ids(paths.root, ws, ask=_ask, out=lambda line: _say(out, line),
+                brands=args.brands, channels=args.channels, all_ids=args.all)
     return 0
 
 
@@ -445,6 +474,20 @@ def _id_list(text: str) -> list[str]:
     return ids
 
 
+def _name_list(text: str) -> list[str]:
+    names = [part.strip() for part in text.split(",") if part.strip()]
+    if not names:
+        raise argparse.ArgumentTypeError("give at least one name, comma-separated")
+    return names
+
+
+def _collect_filters(p: argparse.ArgumentParser) -> None:
+    p.add_argument("--channels", type=_name_list, metavar="LIST", help="collect only these channels (comma-separated)")
+    p.add_argument("--brands", type=_name_list, metavar="LIST", help="collect only these brands (comma-separated)")
+    p.add_argument("--ignore-canary", action="store_true",
+                   help="carry on when the canary sees key fields suddenly empty (reported as a warning)")
+
+
 def _non_negative_int(text: str) -> int:
     try:
         value = int(text)
@@ -492,22 +535,50 @@ def build_parser() -> argparse.ArgumentParser:
     p_est.add_argument("--pilot", action="store_true", help="estimate the pilot sample instead of a full run")
     p_est.set_defaults(func=cmd_estimate)
 
+    p_resolve = sub.add_parser(
+        "resolve",
+        help="confirm advertiser IDs by eye and mark them verified in workspace.yaml",
+        description="For each unverified advertiser ID, print its public ad library page, ask whether those are "
+        "the brand's ads, and write verified: true into workspace.yaml (comments and layout are kept). Only "
+        "verified IDs are collected.",
+    )
+    p_resolve.add_argument("--brands", type=_name_list, metavar="LIST", help="only these brands")
+    p_resolve.add_argument("--channels", type=_name_list, metavar="LIST", help="only these channels")
+    p_resolve.add_argument("--all", action="store_true", help="also show IDs that are already verified")
+    p_resolve.set_defaults(func=cmd_resolve)
+
+    p_collect = sub.add_parser(
+        "collect",
+        help="collect ads from the ad libraries (paid), then normalize them and fetch their images",
+        description="Collect each brand's ads from the LinkedIn, Meta and Google ad libraries through the "
+        "configured providers (Apify; needs APIFY_TOKEN), for verified advertiser IDs only, up to the "
+        "workspace's sample per brand. Prints the plan and estimate first and asks when it is above "
+        "budgets.confirm_above_usd (--yes skips the question). Raw records go to <workspace>/raw/<run_id>/; "
+        "then the normalize and media stages run on them. --dry-run shows the plan without any provider call.",
+    )
+    p_collect.add_argument("--mode", choices=("pilot", "full"), default="pilot", help="sample size (default: pilot)")
+    p_collect.add_argument("--dry-run", action="store_true", help="show the plan and estimate; call nothing")
+    p_collect.add_argument("--yes", action="store_true", help="don't ask before spending")
+    _collect_filters(p_collect)
+    p_collect.set_defaults(func=cmd_collect)
+
     p_run = sub.add_parser(
         "run",
-        help="run pipeline stages (normalize, media, elements, concepts, judge) under one recorded run",
+        help="run pipeline stages (collect, normalize, media, elements, concepts, judge) under one recorded run",
         description="Run the given stages in pipeline order under one run. Before judge, shows the Jev "
         "estimate and asks for confirmation when it is above budgets.confirm_above_usd (skip with --yes). "
         "--dry-run still runs normalize, media and elements (free; media downloads ad images) but only "
         "plans judge: no Jev calls.",
     )
     p_run.add_argument(
-        "--stages", required=True, metavar="LIST", help="comma-separated: normalize,media,elements,concepts,judge"
+        "--stages", required=True, metavar="LIST", help="comma-separated: collect,normalize,media,elements,concepts,judge"
     )
     p_run.add_argument("--raw", metavar="DIR", help="folder of raw JSON records (default: <workspace>/raw)")
     p_run.add_argument("--mode", choices=("pilot", "full"), default="pilot", help="spend-guard mode (default: pilot)")
     p_run.add_argument("--limit", type=_positive_int, metavar="N", help="judge at most N creative units")
     p_run.add_argument("--dry-run", action="store_true", help="plan and estimate judge without calling Jev")
     p_run.add_argument("--yes", action="store_true", help="don't ask before spending")
+    _collect_filters(p_run)
     p_run.set_defaults(func=cmd_run)
 
     p_media = sub.add_parser(

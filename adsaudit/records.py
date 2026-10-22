@@ -104,9 +104,16 @@ class RawAsset(_Strict):
     ocr_text: Text = None
 
 
+def _drop_empty(values: list[str | None]) -> list[str]:
+    return [v for v in values if v is not None]
+
+
 class RawVariant(_Strict):
     body: Text = None
     headline: Text = None
+    # Google search ads: headlines 1..n as a list, so a "|" inside one never splits it.
+    headlines: Annotated[list[Text], AfterValidator(_drop_empty)] = Field(default_factory=list)
+    sender: Text = None  # message (conversation) ads: who the message comes from
     description: Text = None
     cta_text: Text = None
     display_url: Text = None
