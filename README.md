@@ -16,6 +16,7 @@ uv run adsaudit init acme --demo     # workspaces/acme: the Acme template plus 6
 uv run adsaudit -w workspaces/acme status
 uv run adsaudit -w workspaces/acme estimate
 uv run adsaudit -w workspaces/acme run --stages normalize,elements,judge --dry-run   # no Jev calls
+uv run adsaudit -w workspaces/acme dashboard          # one offline HTML file in workspaces/acme/reports/
 uv run adsaudit -w workspaces/acme export --csv
 ```
 
@@ -53,6 +54,7 @@ Keys go in `.env` (or your keychain), never in `workspace.yaml`. Set one Jev key
 | `review [--reviewer NAME] [--no-browser] [--mode ads\|cards] [--focus \| --questions IDS] [--ads N]` | Open a local review page (127.0.0.1 only) to confirm or correct judgments. Ctrl-C stops it. See [Reviewing judgments](#reviewing-judgments). |
 | `eval [--repeat N --yes]` | Write an agreement and calibration report from reviews to `<workspace>/reports/`. `--repeat N` re-asks Jev about N units (paid, needs `--yes`) to measure repeatability. |
 | `search QUERY [--brand NAME] [--platform P] [--limit N] [--min-relevance X] [--competitors-only] [--no-jev] [--yes]` | Find the ads that use or are about a topic, paraphrases included, e.g. `adsaudit -w workspaces/acme-demo search "credit limits" --competitors-only`. Jev checks each candidate (every ad when the workspace has 400 or fewer, else the 300 best keyword matches); repeat searches come from the cache for free, and it asks before spending above `budgets.confirm_above_usd`. Prints the matches with their judged angles and an angle summary (what's crowded, which promises and pains no competitor uses) and writes `<workspace>/reports/search-<query>-<time>.md` and `.csv`. `--no-jev` is a free keyword-only search. When nothing matches it lists the closest ads with their scores. Exits with code 3 when more than 20% of the candidates could not be checked (an incomplete result; rerun to retry them). |
+| `dashboard [--out PATH] [--max-images N]` | Build one self-contained HTML file to open in a browser or share: competitor profiles (hook, pain, promise, offer, proof, persona, tone and visual distributions, with example ads), a brand × pain and brand × promise market map that flags open and crowded angles, a filterable ad gallery and your saved searches. Uses current ads and judgments; a reviewer's correction replaces Jev's answer and is marked. Thumbnails from `media` are embedded (at most N, default 400). The file makes no network requests. Writes `<workspace>/reports/dashboard-<time>.html` (or `--out`) and prints the path, e.g. `adsaudit -w workspaces/acme-demo dashboard`. |
 | `export --csv` | Export the workspace's data to CSV for spreadsheets. |
 
 Run commands against a workspace with `-w workspaces/<name>`.
