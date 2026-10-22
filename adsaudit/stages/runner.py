@@ -3,12 +3,19 @@
 `run_pipeline` starts a `competitor` run whose manifest records the stages, the pack version, the
 Jev model and the providers map, then runs the requested stages in STAGES order:
 
+  collect    library collectors -> raw JSON files in <workspace>/raw/<run_id>/ (network, paid:
+             see adsaudit.stages.collect); normalize then reads that folder instead of `raw_dir`
   normalize  raw JSON files in `raw_dir` -> advertisers, ads, variants, assets (then the search
              text index is rebuilt, see adsaudit.search.index)
   media      current image assets -> downloaded, prepared for Jev, stored under <workspace>/media
              (network: fetches ad images; `media_limit` caps the downloads)
   elements   current variants -> element rows
   judge      pending elements -> Jev judgments
+
+Before collect (and before the run starts) it prints the collect plan and its estimate and asks
+`confirm(prompt)` when the estimate x HEADROOM is above `budgets.confirm_above_usd` (skipped with
+yes=True). With dry_run=True and collect requested, nothing else happens: no provider calls, no
+run, no files.
 
 Before judge it plans a dry run and reports the estimate. If the estimate, padded by HEADROOM,
 is above `budgets.confirm_above_usd`, it asks `confirm(prompt)` first (skipped with yes=True);
@@ -21,11 +28,13 @@ from __future__ import annotations
 
 import json
 import sqlite3
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
 from adsaudit.config.schema import Workspace
+from adsaudit.ops.spend_guard import SpendGuard
+from adsaudit.stages.collect import CollectPlan, build_collectors, collect, plan_collect
 from adsaudit.db.connection import database, transaction
 from adsaudit.errors import UserError
 from adsaudit.judge.client import PROVIDERS, JevFatalError, resolve_provider
@@ -39,7 +48,7 @@ from adsaudit.stages.judge import judge
 from adsaudit.stages.media import fetch_media
 from adsaudit.stages.normalize import normalize
 
-STAGES = ("normalize", "media", "elements", "judge")
+STAGES = ("collect", "normalize", "media", "elements", "judge")
 
 
 @dataclass(frozen=True)
@@ -51,6 +60,11 @@ class RunOptions:
     dry_run: bool = False
     yes: bool = False
     media_limit: int | None = None  # download at most N images in the media stage
+    channels: list[str] | None = None  # collect: only these channels
+    brands: list[str] | None = None  # collect: only these brands
+    ignore_canary: bool = False  # collect: report a canary halt as a warning and carry on
+    # collect: (workspace, plan) -> {channel: Collector}; default builds Apify collectors from APIFY_TOKEN
+    collector_factory: Callable[[Workspace, CollectPlan], Mapping] | None = None
 
 
 def parse_stages(text: str) -> tuple[str, ...]:
@@ -84,8 +98,28 @@ def run_pipeline(
     *,
     confirm: Callable[[str], bool],
     out: Callable[[str], None],
-) -> str:
-    """Run the stages; returns the run id. Raises UserError when the run fails for a fixable reason."""
+) -> str | None:
+    """Run the stages; returns the run id (None for a collect dry run, which starts no run).
+    Raises UserError when the run fails for a fixable reason."""
+    plan = collectors = None
+    if "collect" in opts.stages:
+        if opts.raw_dir is not None:
+            raise UserError("--raw can't be combined with the collect stage: collect writes its own raw folder")
+        plan = plan_collect(ws, opts.mode, channels=opts.channels, brands=opts.brands)
+        for line in plan.lines():
+            out(line)
+        if opts.dry_run:
+            out("Dry run: no provider calls, nothing written; later stages skipped.")
+            return None
+        gated = plan.est_usd * HEADROOM
+        threshold = ws.budgets.confirm_above_usd
+        if plan.items and not opts.yes and gated > threshold:
+            prompt = (f"Collect estimate ${gated:.4f} (x{HEADROOM:g} headroom) is above confirm_above_usd "
+                      f"${threshold:.2f}. Continue?")
+            if not confirm(prompt):
+                raise UserError("collect not confirmed; nothing was collected (rerun with --yes to skip the question)")
+        factory = opts.collector_factory or (lambda w, p: build_collectors(w, p))
+        collectors = factory(ws, plan)
     resolved = load_packs(ws.packs) if "judge" in opts.stages else None
     manifest = {
         "stages": list(opts.stages),
@@ -97,6 +131,9 @@ def run_pipeline(
         "media_limit": opts.media_limit,
         "dry_run": opts.dry_run,
     }
+    if plan is not None:
+        manifest["collect"] = {"channels": opts.channels, "brands": opts.brands, "batches": len(plan.items),
+                               "est_usd": round(plan.est_usd, 6), "ignore_canary": opts.ignore_canary}
     raw_dir = Path(opts.raw_dir) if opts.raw_dir is not None else paths.raw
 
     with database(paths.db) as conn:
@@ -106,7 +143,15 @@ def run_pipeline(
         status = "failed"
         try:
             for stage in opts.stages:
-                if stage == "normalize":
+                if stage == "collect":
+                    guard = SpendGuard(conn, run_id, ws, opts.mode)
+                    report = collect(conn, ws, run_id, plan, ws_root=paths.root, collectors=collectors, guard=guard,
+                                     ignore_canary=opts.ignore_canary, out=out)
+                    out(report.summary())
+                    for warning in [*report.warnings, *guard.warnings]:
+                        out(f"warning: {warning}")
+                    raw_dir = report.raw_dir
+                elif stage == "normalize":
                     out(describe(stage, normalize(conn, ws, raw_dir, run_id, ws_root=paths.root)))
                     refresh_text_index(conn)  # keep `adsaudit search` in step with the new copy
                 elif stage == "media":

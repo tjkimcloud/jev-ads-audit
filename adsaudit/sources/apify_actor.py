@@ -5,8 +5,9 @@ For each verified advertiser ID of the brand (and each country of the region uni
 2. runs the actor with `maxItems = remaining` and `maxTotalChargeUsd` = the reservation x HEADROOM,
    so a pay-per-result or pay-per-event actor can't bill past what was reserved by much,
 3. reads at most `remaining` dataset items,
-4. commits the cost: the larger of the run's `usageTotalUsd` and items x unit price (verify which
-   one Apify bills for each actor during the pilot), or releases the reservation if nothing ran,
+4. commits the cost: the run's `usageTotalUsd` (for pay-per-event actors, what the run's events
+   were charged), or items x unit price when Apify doesn't report it; releases the reservation
+   if nothing ran and nothing was charged,
 5. maps each item through the mapper and `build_record`; an item that fails is recorded in
    `skipped` with field locations only, and the rest of the batch carries on.
 
@@ -169,7 +170,7 @@ class ApifyCollector:
         return items
 
     def _settle(self, guard: SpendGuard, cost_id: int, usage: float | None, n: int, unit: float) -> None:
-        usd = max(usage or 0.0, n * unit)
+        usd = usage if usage is not None else n * unit
         if usd <= 0 and n == 0:
             guard.release(cost_id)
             return

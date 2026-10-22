@@ -71,7 +71,7 @@ def _eligible(conn):
 
 
 def test_media_stage_order():
-    assert STAGES == ("normalize", "media", "elements", "judge")
+    assert STAGES == ("collect", "normalize", "media", "elements", "judge")
     assert parse_stages("judge,media,normalize") == ("normalize", "media", "judge")
 
 
