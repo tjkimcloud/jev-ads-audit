@@ -30,7 +30,9 @@ Re-seeing an ad:
   Observations with the same collected_at count as one snapshot.
 - Asset media columns (path, hashes, vision, code features) belong to later stages and are kept
   on update, unless the asset's `source_url` changed: then they are reset to NULL (and OCR text
-  and transcript too, unless the new observation provides them).
+  and transcript too, unless the new observation provides them). width, height and aspect_ratio
+  come from the observation when it gives them; otherwise they are kept for the same source_url
+  (the media stage measures them) and reset to NULL for a new one.
 """
 
 from __future__ import annotations
@@ -213,6 +215,7 @@ _UPSERT_VARIANT = """
 
 # In an upsert's SET, `assets.x` is the stored (old) value; all expressions see the old row.
 _SAME_SOURCE = "assets.source_url IS excluded.source_url"
+_DIMENSIONS = ("width", "height", "aspect_ratio")  # the media stage measures them from the pixels
 _MEDIA_COLUMNS = ("path", "thumb_path", "sha256", "phash", "vision_desc", "vision_model", "vision_version", "code_features")
 _UPSERT_ASSET = f"""
     INSERT INTO assets (
@@ -222,7 +225,7 @@ _UPSERT_ASSET = f"""
     ON CONFLICT (asset_id) DO UPDATE SET
         kind = excluded.kind, position = excluded.position, source_url = excluded.source_url,
         card_headline = excluded.card_headline, card_destination_url = excluded.card_destination_url,
-        width = excluded.width, height = excluded.height, aspect_ratio = excluded.aspect_ratio,
+        {", ".join(f"{c} = COALESCE(excluded.{c}, CASE WHEN {_SAME_SOURCE} THEN assets.{c} END)" for c in _DIMENSIONS)},
         duration_s = excluded.duration_s,
         transcript = COALESCE(excluded.transcript, CASE WHEN {_SAME_SOURCE} THEN assets.transcript END),
         ocr_text = COALESCE(excluded.ocr_text, CASE WHEN {_SAME_SOURCE} THEN assets.ocr_text END),

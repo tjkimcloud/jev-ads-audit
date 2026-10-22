@@ -136,6 +136,30 @@ def test_media_columns_survive_a_rerun(setup):
     assert tuple(row) == ("media/x.jpg", "abc")
 
 
+def test_measured_dimensions_survive_a_rerun_without_raw_dimensions(setup):
+    # The media stage measures width/height from the pixels; an observation that doesn't report
+    # dimensions for the same source_url must not wipe them (while path etc. are kept).
+    ws, root, raw, conn = setup
+    path = raw / "linkedin_700000001.json"
+    data = json.loads(path.read_text())
+    for key in ("width", "height"):
+        data["variants"][0]["assets"][0].pop(key, None)
+    path.write_text(json.dumps(data))
+    _run(conn, ws, raw, root)
+    asset = "linkedin:700000001#v0/a0"
+    conn.execute("UPDATE assets SET path = 'media/x.jpg', width = 1200, height = 600, aspect_ratio = 2.0 "
+                 "WHERE asset_id = ?", (asset,))
+    _run(conn, ws, raw, root)
+    row = conn.execute("SELECT path, width, height, aspect_ratio FROM assets WHERE asset_id = ?", (asset,)).fetchone()
+    assert tuple(row) == ("media/x.jpg", 1200, 600, 2.0)
+
+    data["variants"][0]["assets"][0]["source_url"] = "https://example.invalid/acme-demo/other.jpg"
+    path.write_text(json.dumps(data))
+    _run(conn, ws, raw, root)
+    row = conn.execute("SELECT path, width, height, aspect_ratio FROM assets WHERE asset_id = ?", (asset,)).fetchone()
+    assert tuple(row) == (None, None, None, None)  # a new image: the old measurements don't apply
+
+
 def test_invalid_file_records_failure_and_others_are_stored(setup):
     ws, root, raw, conn = setup
     bad = json.loads((raw / "linkedin_700000001.json").read_text())
