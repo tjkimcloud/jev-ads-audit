@@ -98,6 +98,8 @@ class Unit:
     ocr: list[str] = field(default_factory=list)
     library_url: str | None = None
     destination_url: str | None = None
+    concept_id: str | None = None  # None until the concepts stage has grouped this variant
+    representative: str | None = None  # the concept's representative variant id
 
     def pieces(self) -> list[str]:
         """The unit's text pieces in index order, repeats dropped."""
@@ -140,8 +142,9 @@ def load_units(
         where.append("a.is_subject_brand = 0")
     sql = (
         "SELECT v.variant_id, v.record_id, v.headline, v.body, v.description, v.cta_text, v.destination_url_clean, "
-        "a.brand, a.platform, a.is_subject_brand, a.library_url "
-        "FROM current_variants v JOIN ads a ON a.record_id = v.record_id"
+        "a.brand, a.platform, a.is_subject_brand, a.library_url, vc.concept_id, c.representative_variant_id "
+        "FROM current_variants v JOIN ads a ON a.record_id = v.record_id "
+        "LEFT JOIN variant_concepts vc ON vc.variant_id = v.variant_id LEFT JOIN concepts c ON c.concept_id = vc.concept_id"
         + (" WHERE " + " AND ".join(where) if where else "")
         + " ORDER BY v.variant_id"
     )
@@ -151,7 +154,8 @@ def load_units(
             unit_id=r["variant_id"], record_id=r["record_id"], brand=r["brand"], platform=r["platform"],
             is_subject=bool(r["is_subject_brand"]), headline=r["headline"], body=r["body"],
             description=r["description"], cta=r["cta_text"], library_url=r["library_url"],
-            destination_url=r["destination_url_clean"],
+            destination_url=r["destination_url_clean"], concept_id=r["concept_id"],
+            representative=r["representative_variant_id"],
         )
     if units:
         for r in conn.execute(

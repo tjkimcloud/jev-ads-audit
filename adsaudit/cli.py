@@ -382,6 +382,7 @@ def cmd_search(args: argparse.Namespace, out: Console) -> int:
         competitors_only=args.competitors_only,
         no_jev=args.no_jev,
         yes=args.yes,
+        count=args.count,
     )
     result = run_search(paths, ws, opts, confirm=_ask, out=lambda line: _say(out, line))
 
@@ -407,8 +408,8 @@ def cmd_search(args: argparse.Namespace, out: Console) -> int:
 
     s = result.summary
     out.print("Angle summary")
-    _say(out, "  Matches by brand: " + (", ".join(f"{b} {n}" for b, n in s.by_brand) or "none"))
-    _say(out, f"  Competitor matches: {s.competitor_matches} ({s.judged_competitor_matches} judged)")
+    _say(out, f"  Matches by brand ({s.unit_label}): " + (", ".join(f"{b} {n}" for b, n in s.by_brand) or "none"))
+    _say(out, f"  Competitor matches: {s.competitor_matches} {s.unit_label} ({s.judged_competitor_matches} judged)")
     for qid in DISTRIBUTION_QUESTIONS:
         _say(out, f"  {qid}: " + (", ".join(f"{v} {n}" for v, n in s.distributions[qid]) or "no data"))
     for kind in ANGLE_KINDS:
@@ -586,6 +587,11 @@ def build_parser() -> argparse.ArgumentParser:
     p_search.add_argument("--competitors-only", action="store_true", help="leave out the subject brand's own ads")
     p_search.add_argument("--no-jev", action="store_true", help="keyword matching only: free, works offline")
     p_search.add_argument("--yes", action="store_true", help="don't ask before spending")
+    p_search.add_argument(
+        "--count", choices=COUNT_MODES, default="concepts",
+        help="angle summary counts: concepts (a creative repeated under several records counts once, default) "
+        "or variants",
+    )
     p_search.set_defaults(func=cmd_search)
 
     p_dash = sub.add_parser(
