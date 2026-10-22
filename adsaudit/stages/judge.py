@@ -117,17 +117,24 @@ class TokenFit:
     so long copy is extrapolated. Reservations add RESERVATION_FACTOR on top, every commit records
     the real billed tokens, and the spend guard warns when a call exceeds its reservation. Re-fit
     when the pilot adds points (tests assert the fit stays within 10% under every point).
+
+    Images (experimental Jev feature): per_image is a deliberately high, UNMEASURED placeholder
+    added per attached image until the first live image calls are billed; refit it then.
     """
 
     base: float = 343.1
     per_state_char: float = 0.3023
     per_question_char: float = 0.2265
+    per_image: float = 1600.0  # unmeasured placeholder, see docstring
 
-    def from_sizes(self, state_chars: int, questions_chars: int) -> float:
-        return self.base + self.per_state_char * state_chars + self.per_question_char * questions_chars
+    def from_sizes(self, state_chars: int, questions_chars: int, n_images: int = 0) -> float:
+        return (
+            self.base + self.per_state_char * state_chars + self.per_question_char * questions_chars
+            + self.per_image * n_images
+        )
 
-    def tokens(self, state: Any, questions: dict) -> float:
-        return self.from_sizes(len(json.dumps(state)), len(json.dumps(questions)))
+    def tokens(self, state: Any, questions: dict, n_images: int = 0) -> float:
+        return self.from_sizes(len(json.dumps(state)), len(json.dumps(questions)), n_images)
 
     def describe(self) -> str:
         return (
@@ -139,14 +146,19 @@ class TokenFit:
 TOKEN_FIT = TokenFit()
 
 
-def estimate_tokens(state: Any, questions: dict) -> int:
+def estimate_tokens(state: Any, questions: dict, n_images: int = 0) -> int:
     """The fitted input-token estimate for one request (see TokenFit)."""
-    return math.ceil(TOKEN_FIT.tokens(state, questions))
+    return math.ceil(TOKEN_FIT.tokens(state, questions, n_images))
 
 
-def reservation_tokens(state: Any, questions: dict) -> int:
+def estimate_image_tokens(n_images: int) -> int:
+    """The (unmeasured, deliberately high) token allowance for n attached images."""
+    return math.ceil(TOKEN_FIT.per_image * n_images)
+
+
+def reservation_tokens(state: Any, questions: dict, n_images: int = 0) -> int:
     """Tokens reserved with the spend guard before a call: the fit x RESERVATION_FACTOR."""
-    return math.ceil(TOKEN_FIT.tokens(state, questions) * RESERVATION_FACTOR)
+    return math.ceil(TOKEN_FIT.tokens(state, questions, n_images) * RESERVATION_FACTOR)
 
 
 @dataclass
