@@ -294,6 +294,11 @@ def _open_angles(market: dict, visual: list[dict]) -> list[str]:
     return lines
 
 
+def _short(text: str, limit: int = 140) -> str:
+    text = _SPACE.sub(" ", text or "").strip()
+    return text if len(text) <= limit else text[: limit - 1].rstrip() + "\u2026"
+
+
 def _searches(conn: sqlite3.Connection, units_by_id: dict[str, dict]) -> list[dict]:
     hooks = {
         r["unit_id"]: hook_text(r["payload"])
@@ -313,7 +318,7 @@ def _searches(conn: sqlite3.Connection, units_by_id: dict[str, dict]) -> list[di
             unit = units_by_id.get(r["unit_id"])
             top.append({
                 "brand": r["brand"] or "(unknown)", "unit": r["unit_id"], "relevance": r["relevance"],
-                "role": r["role"], "hook": hooks.get(r["unit_id"]) or (unit["hook"] if unit else ""),
+                "role": r["role"], "hook": _short(hooks.get(r["unit_id"]) or (unit["hook"] if unit else "")),
             })
         out.append({
             "query": s["query"], "created_at": s["created_at"], "candidates": s["candidates"],
