@@ -25,6 +25,8 @@
     {
       "body": "Get a free data health report for your CRM. Takes two minutes.",
       "headline": "Free CRM health report",
+      "headlines": [],
+      "sender": null,
       "description": null,
       "cta_text": "Get Quote",
       "display_url": null,

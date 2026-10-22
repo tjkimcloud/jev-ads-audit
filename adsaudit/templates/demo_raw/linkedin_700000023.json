@@ -25,6 +25,8 @@
     {
       "body": "Hello from Initech Intel.\nWant a free list of accounts that just adopted your competitor's tool?",
       "headline": null,
+      "headlines": [],
+      "sender": null,
       "description": null,
       "cta_text": "Send my list",
       "display_url": null,

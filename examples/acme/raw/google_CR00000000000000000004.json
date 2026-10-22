@@ -25,6 +25,8 @@
     {
       "body": null,
       "headline": "Acme Data: numbers that connect",
+      "headlines": [],
+      "sender": null,
       "description": null,
       "cta_text": "Learn more",
       "display_url": null,

@@ -26,6 +26,8 @@
     {
       "body": null,
       "headline": "Globex Leads Alternative | Switch to Acme Data | No Per-Record Fees",
+      "headlines": [],
+      "sender": null,
       "description": "Teams switching from Globex Leads keep their workflows and lose the credit limits.",
       "cta_text": null,
       "display_url": "acme-data.example/compare",

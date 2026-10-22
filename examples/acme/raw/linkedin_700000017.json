@@ -25,6 +25,8 @@
     {
       "body": null,
       "headline": "AI prospecting assistant",
+      "headlines": [],
+      "sender": null,
       "description": "Let AI write your first touch. Try it free.",
       "cta_text": "Try free",
       "display_url": null,

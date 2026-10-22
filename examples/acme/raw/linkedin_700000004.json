@@ -25,6 +25,8 @@
     {
       "body": "Three ways revenue teams use Acme Data this quarter. Swipe through.",
       "headline": "Build pipeline from verified data",
+      "headlines": [],
+      "sender": null,
       "description": null,
       "cta_text": "Learn more",
       "display_url": null,

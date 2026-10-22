@@ -100,6 +100,8 @@ class UnitIn:
     destination_url: str | None
     primary_text_cutoff: int | None
     assets: tuple[AssetIn, ...]
+    headlines: tuple[str, ...] = ()  # Google search headlines 1..n, when the source gives them as a list
+    sender: str | None = None  # message ads
 
 
 @dataclass(frozen=True)
@@ -196,10 +198,13 @@ def _candidates(text: str | None, truncated: bool) -> dict[str, str] | None:
     return {f"c{i}": s for i, s in enumerate(sentences[:MAX_CANDIDATES])}
 
 
-def _search_parts(headline: str | None) -> list[str]:
-    if not headline:
+def _search_parts(u: UnitIn) -> list[str]:
+    """Search headlines 1..n: the list when the source gave one, else the "|"-joined headline split."""
+    if u.headlines:
+        return list(u.headlines)
+    if not u.headline:
         return []
-    return [p.strip() for p in headline.split("|") if p.strip()]
+    return [p.strip() for p in u.headline.split("|") if p.strip()]
 
 
 def _display_path(display_url: str | None) -> str | None:
@@ -235,7 +240,7 @@ def _transcript(a: AssetIn | None) -> str | None:
 
 def _hook(u: UnitIn, ctx: Context, route: str) -> _Part:
     if route == "search":
-        parts = _search_parts(u.headline)
+        parts = _search_parts(u)
         return _part("search_headline_1", "no_headline", headline=parts[0] if parts else None)
     if route == "youtube":
         video = _first(u, "video")
@@ -248,7 +253,7 @@ def _hook(u: UnitIn, ctx: Context, route: str) -> _Part:
         return _part("card_title_and_image_text", "no_headline_or_image_text",
                      headline=u.headline, image_text=first_line(_ocr(_first(u, "image"))))
     if route == "message":
-        return _part("message_first_line", "no_message_body", opening_line=first_line(u.body))
+        return _part("message_first_line", "no_message_body", sender=u.sender, opening_line=first_line(u.body))
     if route == "document":
         return _part("document_cover", "no_cover_text", cover_text=_ocr(_first(u, "document_page")))
     if route == "headline_led":
@@ -301,7 +306,7 @@ def _body(u: UnitIn, route: str) -> _Part:
 def _offer(u: UnitIn, route: str) -> _Part:
     lead_form = u.is_lead_form
     if route == "search":
-        parts = _search_parts(u.headline)
+        parts = _search_parts(u)
         return _part("search_headlines_2_3_and_path", "no_offer_text", headlines=parts[1:],
                      display_path=_display_path(u.display_url), cta=u.cta_text)
     if route in ("headline_led", "card", "message"):
@@ -323,7 +328,7 @@ def _offer(u: UnitIn, route: str) -> _Part:
 
 
 def _all_text(u: UnitIn) -> str:
-    texts = [u.body, u.headline, u.description, u.cta_text]
+    texts = [u.body, u.headline, *u.headlines, u.description, u.cta_text]
     for a in u.assets:
         texts += [a.ocr_text, a.transcript, a.card_headline]
     return "\n".join(t for t in texts if t)
