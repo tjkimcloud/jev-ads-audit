@@ -120,23 +120,25 @@ class TokenFit:
     the real billed tokens, and the spend guard warns when a call exceeds its reservation. Re-fit
     when the pilot adds points (tests assert the fit stays within 10% under every point).
 
-    Images (experimental Jev feature): per_image is a deliberately high, UNMEASURED placeholder
-    added per attached image until the first live image calls are billed; refit it then.
+    Images (experimental Jev feature) cost tokens in proportion to their pixels. Two live
+    measurements (2026-10-22): a 400x300 test image ~230 tokens (~1,900/MP) and 28 real ad
+    images, mostly 1200x1200 / 1200x627, ~2,500 tokens each above their text (~1,850/MP).
+    per_megapixel = 2,000 sits just above both; refit as more image calls are billed.
     """
 
     base: float = 343.1
     per_state_char: float = 0.3023
     per_question_char: float = 0.2265
-    per_image: float = 1600.0  # unmeasured placeholder, see docstring
+    per_megapixel: float = 2000.0  # see docstring
 
-    def from_sizes(self, state_chars: int, questions_chars: int, n_images: int = 0) -> float:
+    def from_sizes(self, state_chars: int, questions_chars: int, image_pixels: int = 0) -> float:
         return (
             self.base + self.per_state_char * state_chars + self.per_question_char * questions_chars
-            + self.per_image * n_images
+            + self.per_megapixel * image_pixels / 1_000_000
         )
 
-    def tokens(self, state: Any, questions: dict, n_images: int = 0) -> float:
-        return self.from_sizes(len(json.dumps(state)), len(json.dumps(questions)), n_images)
+    def tokens(self, state: Any, questions: dict, image_pixels: int = 0) -> float:
+        return self.from_sizes(len(json.dumps(state)), len(json.dumps(questions)), image_pixels)
 
     def describe(self) -> str:
         return (
@@ -148,19 +150,22 @@ class TokenFit:
 TOKEN_FIT = TokenFit()
 
 
-def estimate_tokens(state: Any, questions: dict, n_images: int = 0) -> int:
+MAX_IMAGE_PIXELS = 2_458_624  # Jev's per-image limit; used when an image's size isn't known yet
+
+
+def estimate_tokens(state: Any, questions: dict, image_pixels: int = 0) -> int:
     """The fitted input-token estimate for one request (see TokenFit)."""
-    return math.ceil(TOKEN_FIT.tokens(state, questions, n_images))
+    return math.ceil(TOKEN_FIT.tokens(state, questions, image_pixels))
 
 
-def estimate_image_tokens(n_images: int) -> int:
-    """The (unmeasured, deliberately high) token allowance for n attached images."""
-    return math.ceil(TOKEN_FIT.per_image * n_images)
+def estimate_image_tokens(pixels: int) -> int:
+    """The token estimate for attached images totalling `pixels`."""
+    return math.ceil(TOKEN_FIT.per_megapixel * pixels / 1_000_000)
 
 
-def reservation_tokens(state: Any, questions: dict, n_images: int = 0) -> int:
+def reservation_tokens(state: Any, questions: dict, image_pixels: int = 0) -> int:
     """Tokens reserved with the spend guard before a call: the fit x RESERVATION_FACTOR."""
-    return math.ceil(TOKEN_FIT.tokens(state, questions, n_images) * RESERVATION_FACTOR)
+    return math.ceil(TOKEN_FIT.tokens(state, questions, image_pixels) * RESERVATION_FACTOR)
 
 
 @dataclass
@@ -333,7 +338,8 @@ def _dry_run_tokens(items: list[_Item]) -> int:
             if req.needs_hook_choice:
                 longest = max(req.candidates, key=lambda k: len(req.candidates[k]))
                 req = req.with_hook_choice(longest)
-            total += estimate_tokens(req.state, req.jev_questions(), len(image_refs(req.state)))
+            # Image sizes aren't loaded in a dry run: assume the largest image Jev accepts.
+            total += estimate_tokens(req.state, req.jev_questions(), len(image_refs(req.state)) * MAX_IMAGE_PIXELS)
     return total
 
 
@@ -541,13 +547,13 @@ class _Run:
             if len(self.in_flight) >= self.concurrency:
                 return
             try:
-                n_images = len(self._assets(req))
+                pixels = sum(a.width * a.height for a in self._assets(req).values())
             except JevValidationError as exc:
                 self.queue.popleft()
                 self.report.failed += 1
                 record_failure(self.conn, self.run_id, STAGE, str(exc), "skipped", record=_record(req))
                 continue
-            usd = reservation_tokens(req.state, req.jev_questions(), n_images) * self.price
+            usd = reservation_tokens(req.state, req.jev_questions(), pixels) * self.price
             try:
                 cost_id = self.guard.reserve(self.bucket, usd, STAGE)
             except BudgetExceeded as exc:

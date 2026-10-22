@@ -144,6 +144,10 @@ def test_cache_keys_on_image_content_not_bytes(tmp_path):
     assert base64.b64encode(red.data).decode()[:40] not in stored
 
 
-def test_image_token_allowance():
-    assert estimate_image_tokens(2) == 3200
-    assert estimate_tokens({"img": "k"}, Q, n_images=1) - estimate_tokens({"img": "k"}, Q) == TOKEN_FIT.per_image
+def test_image_tokens_scale_with_pixels():
+    assert estimate_image_tokens(1_000_000) == 2000
+    assert estimate_image_tokens(1200 * 1200) == 2880
+    # Live points: a 400x300 image cost ~230 tokens, a 1200x1200 ad image ~2,500; never estimate under.
+    assert estimate_image_tokens(400 * 300) >= 230 and estimate_image_tokens(1200 * 1200) >= 2500
+    diff = estimate_tokens({"img": "k"}, Q, image_pixels=1_000_000) - estimate_tokens({"img": "k"}, Q)
+    assert abs(diff - TOKEN_FIT.per_megapixel) <= 1
