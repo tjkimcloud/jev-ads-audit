@@ -17,7 +17,7 @@ ACME = Path(__file__).resolve().parent.parent / "examples" / "acme"
 TABLES = {
     "schema_migrations", "runs", "failures", "costs",
     "advertisers", "ads", "variants", "assets", "pages", "ad_pages", "elements", "judgments", "reviews",
-    "text_index_state", "searches", "search_results",
+    "text_index_state", "searches", "search_results", "concepts", "variant_concepts",
 }
 
 

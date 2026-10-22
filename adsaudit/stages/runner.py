@@ -8,12 +8,13 @@ Jev model and the providers map, then runs the requested stages in STAGES order:
   media      current image assets -> downloaded, prepared for Jev, stored under <workspace>/media
              (network: fetches ad images; `media_limit` caps the downloads)
   elements   current variants -> element rows
+  concepts   current variants -> concepts (repeated creatives grouped; see adsaudit.stages.concepts)
   judge      pending elements -> Jev judgments
 
 Before judge it plans a dry run and reports the estimate. If the estimate, padded by HEADROOM,
 is above `budgets.confirm_above_usd`, it asks `confirm(prompt)` first (skipped with yes=True);
 a "no" stops the run. With dry_run=True, judge only plans (normalize, media and elements are
-free, so they still run; media does use the network). The run finishes as succeeded, or failed on any error, a declined
+free, so they still run, as do concepts; media does use the network). The run finishes as succeeded, or failed on any error, a declined
 confirmation, or the Jev spend cap.
 """
 
@@ -34,12 +35,13 @@ from adsaudit.ops.manifest import finish_run, start_run
 from adsaudit.packs import HOOK_CANDIDATE_ID, ResolvedPacks, build_requests, load_packs
 from adsaudit.paths import WorkspacePaths
 from adsaudit.search.index import refresh_text_index
+from adsaudit.stages.concepts import build_concepts
 from adsaudit.stages.elements import build_elements
 from adsaudit.stages.judge import judge
 from adsaudit.stages.media import fetch_media
 from adsaudit.stages.normalize import normalize
 
-STAGES = ("normalize", "media", "elements", "judge")
+STAGES = ("normalize", "media", "elements", "concepts", "judge")
 
 
 @dataclass(frozen=True)
@@ -113,6 +115,8 @@ def run_pipeline(
                     out(describe(stage, fetch_media(conn, ws, run_id, ws_root=paths.root, limit=opts.media_limit)))
                 elif stage == "elements":
                     out(describe(stage, build_elements(conn, ws, run_id, ws_root=paths.root)))
+                elif stage == "concepts":
+                    out(describe(stage, build_concepts(conn)))
                 else:
                     _judge(conn, ws, run_id, paths, opts, resolved, confirm, out)
             status = "succeeded"

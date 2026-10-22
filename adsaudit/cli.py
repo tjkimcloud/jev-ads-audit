@@ -43,6 +43,7 @@ from adsaudit.search.report import (
 )
 from adsaudit.search.run import SearchOptions, run_search
 from adsaudit.sources.csv_import import csv_to_raw
+from adsaudit.stages.concepts import build_concepts
 from adsaudit.stages.eval import run_eval
 from adsaudit.stages.runner import RunOptions, parse_stages, requests_for_eval, run_pipeline
 
@@ -285,6 +286,15 @@ def cmd_run(args: argparse.Namespace, out: Console) -> int:
     return 0
 
 
+def cmd_concepts(args: argparse.Namespace, out: Console) -> int:
+    paths, _ = _load(args)
+    with database(paths.db) as conn:
+        report = build_concepts(conn)
+    for line in report.lines():
+        _say(out, line)
+    return 0
+
+
 def cmd_media(args: argparse.Namespace, out: Console) -> int:
     paths, ws = _load(args)
     opts = RunOptions(stages=("media",), media_limit=args.limit)
@@ -483,14 +493,14 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_run = sub.add_parser(
         "run",
-        help="run pipeline stages (normalize, media, elements, judge) under one recorded run",
+        help="run pipeline stages (normalize, media, elements, concepts, judge) under one recorded run",
         description="Run the given stages in pipeline order under one run. Before judge, shows the Jev "
         "estimate and asks for confirmation when it is above budgets.confirm_above_usd (skip with --yes). "
         "--dry-run still runs normalize, media and elements (free; media downloads ad images) but only "
         "plans judge: no Jev calls.",
     )
     p_run.add_argument(
-        "--stages", required=True, metavar="LIST", help="comma-separated: normalize,media,elements,judge"
+        "--stages", required=True, metavar="LIST", help="comma-separated: normalize,media,elements,concepts,judge"
     )
     p_run.add_argument("--raw", metavar="DIR", help="folder of raw JSON records (default: <workspace>/raw)")
     p_run.add_argument("--mode", choices=("pilot", "full"), default="pilot", help="spend-guard mode (default: pilot)")
@@ -509,6 +519,15 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_media.add_argument("--limit", type=_positive_int, metavar="N", help="download at most N images")
     p_media.set_defaults(func=cmd_media)
+
+    p_concepts = sub.add_parser(
+        "concepts",
+        help="group repeated creatives into concepts (the concepts stage on its own)",
+        description="Group the current variants of each brand + platform whose copy is identical or nearly "
+        "identical (and, when both have images, whose images match) into concepts, so reports count a "
+        "repeated creative once. Free, no network. Rebuilt in full each time. Same as `run --stages concepts`.",
+    )
+    p_concepts.set_defaults(func=cmd_concepts)
 
     p_csv = sub.add_parser(
         "import-csv",
