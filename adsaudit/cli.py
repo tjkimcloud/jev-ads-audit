@@ -1,4 +1,4 @@
-"""Command line: `adsaudit [-w WORKSPACE] {init,status,estimate,run,media,import-csv,review,eval,search,export}`.
+"""Command line: `adsaudit [-w WORKSPACE] {init,status,estimate,run,media,import-csv,review,eval,search,dashboard,export}`.
 
 Exit codes: 0 ok, 1 internal failure (e.g. a migration could not be applied), 2 something the
 user can fix (bad config, missing workspace, foreign database, bad arguments), 3 `search`
@@ -22,6 +22,7 @@ from rich.table import Table
 
 from adsaudit.config.loader import load_workspace
 from adsaudit.config.schema import Workspace
+from adsaudit.dashboard.build import DEFAULT_MAX_IMAGES, build_dashboard
 from adsaudit.db.connection import MigrationError, database, transaction
 from adsaudit.errors import UserError
 from adsaudit.export.csv_export import export_csv
@@ -411,6 +412,14 @@ def cmd_search(args: argparse.Namespace, out: Console) -> int:
     return 0
 
 
+def cmd_dashboard(args: argparse.Namespace, out: Console) -> int:
+    paths, ws = _load(args)
+    target = Path(args.out).expanduser().resolve() if args.out else None
+    path = build_dashboard(paths, ws, out=target, max_images=args.max_images)
+    _say(out, str(path))
+    return 0
+
+
 def _relevance(text: str) -> float:
     try:
         return float(text)
@@ -423,6 +432,16 @@ def _id_list(text: str) -> list[str]:
     if not ids:
         raise argparse.ArgumentTypeError("give at least one question id, comma-separated")
     return ids
+
+
+def _non_negative_int(text: str) -> int:
+    try:
+        value = int(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"{text!r} is not a whole number") from None
+    if value < 0:
+        raise argparse.ArgumentTypeError(f"must be 0 or more, got {value}")
+    return value
 
 
 def _positive_int(text: str) -> int:
@@ -549,6 +568,21 @@ def build_parser() -> argparse.ArgumentParser:
     p_search.add_argument("--no-jev", action="store_true", help="keyword matching only: free, works offline")
     p_search.add_argument("--yes", action="store_true", help="don't ask before spending")
     p_search.set_defaults(func=cmd_search)
+
+    p_dash = sub.add_parser(
+        "dashboard",
+        help="build one offline HTML dashboard of competitor strategy",
+        description="Write a self-contained HTML file (no server, no network requests) with competitor "
+        "profiles, a brand x pain/promise market map, a filterable ad gallery and past searches, from current "
+        "ads and judgments (reviewed corrections win). Default: <workspace>/reports/dashboard-<UTC time>.html. "
+        "Prints the path.",
+    )
+    p_dash.add_argument("--out", metavar="PATH", help="write the HTML here instead")
+    p_dash.add_argument(
+        "--max-images", type=_non_negative_int, default=DEFAULT_MAX_IMAGES, metavar="N",
+        help=f"embed at most N thumbnails (default {DEFAULT_MAX_IMAGES}); the rest show 'image not embedded'",
+    )
+    p_dash.set_defaults(func=cmd_dashboard)
 
     p_export = sub.add_parser(
         "export",
