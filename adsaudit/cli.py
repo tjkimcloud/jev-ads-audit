@@ -1,13 +1,16 @@
-"""Command line: `adsaudit [-w WORKSPACE] {init,status,estimate,run,media,import-csv,review,eval,search,dashboard,export}`.
+"""Command line: `adsaudit [-w WORKSPACE] {init,status,estimate,run,media,import-csv,review,eval,search,dashboard,
+brief-data,check-brief,export}`.
 
 Exit codes: 0 ok, 1 internal failure (e.g. a migration could not be applied), 2 something the
 user can fix (bad config, missing workspace, foreign database, bad arguments), 3 `search`
-finished but is incomplete (more than 20% of its candidates could not be checked by Jev).
+finished but is incomplete (more than 20% of its candidates could not be checked by Jev), 4
+`check-brief` found violations.
 """
 
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import re
 import shutil
@@ -20,6 +23,8 @@ from dotenv import load_dotenv
 from rich.console import Console
 from rich.table import Table
 
+from adsaudit.brief.check import EXIT_VIOLATIONS, check_file
+from adsaudit.brief.data import brief_data
 from adsaudit.config.loader import load_workspace
 from adsaudit.config.schema import Workspace
 from adsaudit.dashboard.build import COUNT_MODES, DEFAULT_MAX_IMAGES, build_dashboard
@@ -431,6 +436,28 @@ def cmd_dashboard(args: argparse.Namespace, out: Console) -> int:
     return 0
 
 
+def cmd_brief_data(args: argparse.Namespace, out: Console) -> int:
+    paths, ws = _load(args)
+    data = brief_data(paths, ws, brand=args.brand, count=args.count)
+    text = json.dumps(data, ensure_ascii=True, indent=1) + "\n"
+    if args.out:
+        target = Path(args.out).expanduser()
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(text, encoding="utf-8")
+        _say(out, str(target))
+    else:
+        sys.stdout.write(text)  # raw JSON (ASCII only), not through rich
+    return 0
+
+
+def cmd_check_brief(args: argparse.Namespace, out: Console) -> int:
+    violations = check_file(Path(args.file).expanduser(), Path(args.data).expanduser())
+    for v in violations:
+        _say(out, str(v))
+    _say(out, f"{len(violations)} violation{'' if len(violations) == 1 else 's'}")
+    return EXIT_VIOLATIONS if violations else 0
+
+
 def _relevance(text: str) -> float:
     try:
         return float(text)
@@ -613,6 +640,29 @@ def build_parser() -> argparse.ArgumentParser:
         "variants: every current variant counts",
     )
     p_dash.set_defaults(func=cmd_dashboard)
+
+    p_bd = sub.add_parser(
+        "brief-data",
+        help="print the JSON facts a written brief may use",
+        description="Print (or write with --out) one JSON document with exactly the numbers a written "
+        "competitor brief may use, each with a stable fact_id, plus example ads (ad text marked untrusted), "
+        "open and crowded market angles, sample-size flags and review coverage. Same counting as `dashboard`.",
+    )
+    p_bd.add_argument("--brand", metavar="NAME", help="only this brand's profile (the market stays whole)")
+    p_bd.add_argument("--count", choices=COUNT_MODES, default="concepts", help="concepts (default) or variants")
+    p_bd.add_argument("--out", metavar="FILE", help="write the JSON here and print the path")
+    p_bd.set_defaults(func=cmd_brief_data)
+
+    p_cb = sub.add_parser(
+        "check-brief",
+        help="check a written brief against brief-data (exit 4 on violations)",
+        description="Check every number, cited fact_id and cited ad id in a markdown brief against a "
+        "brief-data JSON file, and that claims from cells with n below 5 say 'directional'. Prints one "
+        "line per violation; exits 0 when clean, 4 when there are violations.",
+    )
+    p_cb.add_argument("file", metavar="FILE.md")
+    p_cb.add_argument("--data", required=True, metavar="DATA.json", help="output of brief-data")
+    p_cb.set_defaults(func=cmd_check_brief)
 
     p_export = sub.add_parser(
         "export",
