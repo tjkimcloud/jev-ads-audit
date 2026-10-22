@@ -33,6 +33,7 @@ from urllib.parse import urlsplit
 
 from adsaudit.elements.facts import compute_facts
 from adsaudit.elements.language import is_english
+from adsaudit.judge.images import image_ref
 from adsaudit.elements.text import (
     ends_sentence,
     first_line,
@@ -54,7 +55,7 @@ FEED_VIDEO_WINDOW_S = 3
 
 # skipped_reason values
 NON_ENGLISH = "non_english"
-NO_VISION = "no_vision_description"
+NO_VISION = "no_prepared_image"
 NO_PAGE = "no_landing_page_fetched"
 NO_DESTINATION = "no_destination_url"
 NO_VISUAL_IN_FORMAT = "no_visual_in_format"
@@ -76,6 +77,8 @@ class AssetIn:
     ocr_text: str | None = None
     card_headline: str | None = None
     card_destination_url: str | None = None
+    sha256: str | None = None  # of the prepared image, set by the media stage
+    path: str | None = None
 
 
 @dataclass(frozen=True)
@@ -343,12 +346,27 @@ def _from_part(name: str, part: _Part, facts: dict[str, Any] | None = None) -> E
     return Element(name, dict(part.fields), part.method, part.candidates, None, facts)
 
 
+_VIDEO_FORMATS = {"video", "youtube"}
+
+
+def _prepared_image(u: UnitIn) -> str | None:
+    """The image reference of the unit's first non-logo asset with a prepared image, or None."""
+    for a in u.assets:
+        if a.kind != "logo" and a.path and a.sha256:
+            return image_ref(a.sha256)
+    return None
+
+
 def _visual(u: UnitIn, route: str) -> Element:
     if route == "search":
         return _skipped("visual", NO_VISUAL_IN_FORMAT)
     if not [a for a in u.assets if a.kind != "logo"]:
         return _skipped("visual", NO_VISUAL_ASSET)
-    return _skipped("visual", NO_VISION)  # vision descriptions arrive in B1-B
+    ref = _prepared_image(u)
+    if ref is None:
+        return _skipped("visual", NO_VISION)  # the media stage hasn't prepared an image yet
+    facts = {"is_video": u.format in _VIDEO_FORMATS}
+    return Element("visual", {"image": ref}, "prepared_image", None, None, facts)
 
 
 def _page_reason(u: UnitIn) -> str:
@@ -379,6 +397,9 @@ def extract_unit(u: UnitIn, ctx: Context) -> list[Element]:
     hook, body, offer = _hook(u, ctx, route), _body(u, route), _offer(u, route)
 
     combined = {name: dict(p.fields) for name, p in (("hook", hook), ("body", body), ("offer", offer)) if p.present}
+    ref = _prepared_image(u) if route != "search" else None
+    if combined and ref is not None:
+        combined["visual"] = ref
     whole = (
         Element("whole", combined, "hook_body_offer", None, None) if combined else _skipped("whole", NO_AD_TEXT)
     )

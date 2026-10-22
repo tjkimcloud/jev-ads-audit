@@ -252,7 +252,7 @@ def test_industry_pack_overrides_options():
 
 def test_pack_version_format():
     resolved = load_packs(["core", "b2b-data"])
-    assert re.fullmatch(r"core@2\+b2b-data@2#[0-9a-f]{8}", resolved.pack_version)
+    assert re.fullmatch(r"core@3\+b2b-data@2#[0-9a-f]{8}", resolved.pack_version)
     assert load_packs(["core", "b2b-data"]).pack_version == resolved.pack_version
 
 
@@ -272,7 +272,7 @@ def test_pack_version_changes_when_any_definition_changes(packs_dir, edit):
     before = load_packs(["core"], packs_dir=packs_dir).pack_version
     _edit(packs_dir, "core", edit)
     after = load_packs(["core"], packs_dir=packs_dir).pack_version
-    assert after != before and after.startswith("core@2#")
+    assert after != before and after.startswith("core@3#")
 
 
 def test_frozen_pack_checks_its_hash(packs_dir):
@@ -386,7 +386,7 @@ def test_later_pack_can_add_questions(packs_dir):
     resolved = load_packs(["core", "extra"], packs_dir=packs_dir)
     q = resolved.elements["hook"]["mentions_price"]
     assert q.pack == "extra" and q.instructions.endswith("Data only.")
-    assert resolved.pack_version.startswith("core@2+extra@2#")
+    assert resolved.pack_version.startswith("core@3+extra@2#")
 
 
 # --- request builder ------------------------------------------------------------------------
@@ -420,7 +420,7 @@ def test_state_is_exactly_the_element_payload(resolved, element, payload):
 
 
 def test_skipped_elements_build_no_requests(resolved):
-    assert build_requests(_row("visual", {}, skipped_reason="no_vision_description"), resolved) == []
+    assert build_requests(_row("visual", {}, skipped_reason="no_prepared_image"), resolved) == []
 
 
 def test_elements_without_questions_build_no_requests(resolved):
@@ -429,8 +429,8 @@ def test_elements_without_questions_build_no_requests(resolved):
 
 def test_only_if_drops_questions_about_absent_content(resolved):
     still = build_requests(_row("visual", {"description": "A dashboard screenshot."}), resolved)[0]
-    no_flag = build_requests(_row("visual", {"description": "x"}, facts={"is_video": False}), resolved)[0]
-    video = build_requests(_row("visual", {"description": "A talking head."}, facts={"is_video": True}), resolved)[0]
+    no_flag = build_requests(_row("visual", {"description": "x"}, facts={"video_frames": False}), resolved)[0]
+    video = build_requests(_row("visual", {"description": "A talking head."}, facts={"video_frames": True}), resolved)[0]
     for req in (still, no_flag):
         assert "video_style" not in req.questions and "person_on_camera" not in req.questions
     assert {"video_style", "person_on_camera", "captions_present"} <= set(video.questions)
@@ -451,7 +451,7 @@ def test_only_if_works_without_a_facts_column(resolved):
 def test_only_if_conditions_in_shipped_packs():
     resolved = load_packs(["core", "b2b-data"])
     conditions = {q.only_if for qs in resolved.elements.values() for q in qs.values()} - {None}
-    assert conditions == {"facts.is_video", "payload.visual", "payload.ad_stats", "payload.ad_visual"}
+    assert conditions == {"facts.video_frames", "payload.visual", "payload.ad_stats", "payload.ad_visual"}
 
 
 def test_two_step_hook(resolved):

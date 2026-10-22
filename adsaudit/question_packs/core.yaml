@@ -22,7 +22,7 @@
 # merge one if not.
 
 pack: core
-version: 2
+version: 3
 frozen: false
 frozen_hash: null
 injection_note: >-
@@ -526,7 +526,7 @@ elements:
       visual_type:
         type: choice
         instructions: >-
-          The input is a description of an ad's image or video. Choose what the visual mainly
+          `image` is an ad's image (for a video ad, its cover frame). Choose what the visual mainly
           shows.
         criteria:
           product_ui:
@@ -582,42 +582,42 @@ elements:
       shows_product:
         type: noul
         instructions: >-
-          The input is a description of an ad's image or video. Does the visual show the
+          `image` is an ad's image (for a video ad, its cover frame). Does the visual show the
           product itself, such as its screens, interface or output? Yes for a dashboard
           screenshot; no for a stock photo of a team.
       has_human_face:
         type: noul
         instructions: >-
-          The input is a description of an ad's image or video. Does the visual show at least
+          `image` is an ad's image (for a video ad, its cover frame). Does the visual show at least
           one human face? Yes for a portrait or a speaker; no for an interface or a chart.
       text_heavy:
         type: noul
         instructions: >-
-          The input is a description of an ad's image or video. Is the visual dominated by
+          `image` is an ad's image (for a video ad, its cover frame). Is the visual dominated by
           text, so that the words carry most of the message? Yes for a headline on a colored
           square; no for a photo with a small logo.
       logo_prominent:
         type: noul
         instructions: >-
-          The input is a description of an ad's image or video. Is the advertiser's logo large
+          `image` is an ad's image (for a video ad, its cover frame). Is the advertiser's logo large
           or central enough to notice at a glance? Yes for a logo filling the top third; no for
           a small corner mark.
       person_on_camera:
         type: noul
-        only_if: facts.is_video
+        only_if: facts.video_frames  # off until several frames per video are extracted (one cover frame can't show this)
         instructions: >-
           The input is a description of an ad video. Does a person appear on camera for a
           meaningful part of the video? Yes for a talking head; no for a screen recording with
           a voiceover.
       captions_present:
         type: noul
-        only_if: facts.is_video
+        only_if: facts.video_frames
         instructions: >-
           The input is a description of an ad video. Are there on-screen captions or subtitles
           for the speech? Yes for burned-in subtitles; no for a video with speech and no text.
       video_style:
         type: choice
-        only_if: facts.is_video
+        only_if: facts.video_frames
         instructions: >-
           The input is a description of an ad video. Choose the video's main production style.
         criteria:
@@ -739,7 +739,7 @@ elements:
         type: noul
         only_if: payload.visual
         instructions: >-
-          The input is a whole ad, including a description of its visual. Does the visual
+          The input is a whole ad; `visual` is its image. Does the visual
           itself carry the hook, so the ad would still grab attention with the text removed?
           Yes for an image whose large text states the hook; no for a stock photo beside a
           text hook.

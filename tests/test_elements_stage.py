@@ -42,7 +42,7 @@ def _el(conn, unit_id, element):
 
 
 OK = "ok"
-PLACEHOLDERS = {"visual": "skip:no_vision_description", "page": "skip:no_landing_page_fetched",
+PLACEHOLDERS = {"visual": "skip:no_prepared_image", "page": "skip:no_landing_page_fetched",
                 "match": "skip:no_landing_page_fetched"}
 ALL_NON_ENGLISH = {e: "skip:non_english" for e in ELEMENTS}
 

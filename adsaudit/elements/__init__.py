@@ -44,14 +44,16 @@ material (no nulls, empty strings or empty lists). All text is untrusted ad copy
 | offer | `display_path` | str | Google search display URL path only, no scheme, host or query ("pricing") |
 | offer | `render_cta_line` | str | Display ad: the render line containing the CTA text, else the render's last line |
 | offer | `lead_form` | true | The ad opens a lead-gen form |
-| whole | `hook`, `body`, `offer` | object | The hook/body/offer payloads above; each present only when that element isn't skipped. (`visual` joins in B1-B.) |
+| whole | `hook`, `body`, `offer` | object | The hook/body/offer payloads above; each present only when that element isn't skipped |
+| whole | `visual` | str | Image reference (`img-<sha256>`) of the ad's prepared image, when the media stage has one |
+| visual | `image` (req) | str | Image reference (`img-<sha256>` of the prepared JPEG at media/<sha[:2]>/<sha>.jpg); the judge attaches the file |
 | subject | `ad` (req) | object | The body payload (the hook's when the body is missing) |
 | subject | `subject` (req) | object | `name` (req), `positioning` (req), `proof_points` (list[str], when a file is configured; at most 20 points and 2,000 characters) |
-| visual, page, match | - | - | Always skipped in B1-A (no vision or landing pages yet) |
+| page, match | - | - | Always skipped until landing pages are fetched |
 
 Facts column
 ------------
-`facts` (hook and body rows only; NULL for other elements and for skipped rows), computed in
+`facts` (hook and body rows; visual rows carry only `is_video` bool; NULL for other elements and for skipped rows), computed in
 code over the element's text fields, never asked of Jev: `word_count` int, `char_count` int,
 `contains_number` bool (a number not glued to letters: B2B, Q3, COVID-19 and ISO 27001 don't
 count), `stats` list of distinct {`kind`: range|money|percent|plus|multiple, `text`: as
@@ -76,7 +78,7 @@ body: primary_text, transcript_and_primary_text, transcript, search_description,
 message_body, display_remaining_text.
 offer: headline_and_cta, headline_cta_and_card_headlines, search_headlines_2_3_and_path,
 headline_led_cta, card_cta, message_cta, display_cta_line.
-whole: hook_body_offer. subject: ad_body_and_subject.
+whole: hook_body_offer. visual: prepared_image. subject: ad_body_and_subject.
 
 `skipped_reason` values
 -----------------------
@@ -85,7 +87,7 @@ no_primary_text_or_transcript, no_primary_text_or_card_1, no_on_screen_text_or_t
 no_transcript, no_headline, no_headline_or_image_text, no_cover_text, no_message_body,
 no_render_text. body: no_body_text, no_description, no_transcript,
 no_transcript_or_primary_text, no_message_body, no_remaining_render_text. offer:
-no_cta_or_headline, no_cta, no_offer_text, no_render_text. visual: no_vision_description,
+no_cta_or_headline, no_cta, no_offer_text, no_render_text. visual: no_prepared_image,
 no_visual_asset, no_visual_in_format. page, match: no_landing_page_fetched, no_destination_url.
 whole: no_ad_text. subject: own_brand_ad, no_subject_positioning, no_ad_text.
 """

@@ -253,7 +253,7 @@ def test_missing_material_names_what_is_missing():
 
 def test_b1a_placeholders():
     els = by_name(unit(body="Hello there.", assets=(asset(),)))
-    assert els["visual"].skipped_reason == "no_vision_description"
+    assert els["visual"].skipped_reason == "no_prepared_image"
     assert els["page"].skipped_reason == "no_landing_page_fetched"
     assert els["match"].skipped_reason == "no_landing_page_fetched"
 
