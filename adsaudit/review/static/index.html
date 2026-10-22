@@ -96,6 +96,9 @@ li.row.done { opacity: .7; }
 .rstatus.confirm { color: var(--ok); }
 .rstatus.correct { color: var(--fix); }
 .rstatus.skip { color: var(--muted); }
+img.thumb { display: block; max-width: min(100%, 320px); max-height: 320px; height: auto; margin: 6px 0;
+  border: 1px solid var(--line); border-radius: 6px; background: var(--bg); }
+.imgs { display: flex; flex-wrap: wrap; gap: 8px; }
 </style>
 </head>
 <body>
@@ -133,6 +136,7 @@ li.row.done { opacity: .7; }
     <p class="meta" id="adinfo"></p>
     <p class="label" id="elabel"></p>
     <dl id="payload"></dl>
+    <div class="imgs" id="cardimg"></div>
     <p class="note-cut hidden" id="cardcut"></p>
     <details class="fullad" id="cardfull">
       <summary>Full ad</summary>
@@ -262,6 +266,66 @@ li.row.done { opacity: .7; }
     return url.href;
   }
 
+  // Ad images: fetched with the token header, shown through blob: URLs (the CSP allows blob: for
+  // images only), and revoked whenever the screen changes. A late fetch from a previous screen
+  // is revoked on arrival.
+  const IMG_REF = /^img-([0-9a-f]{64})$/;
+  const SHA = /^[0-9a-f]{64}$/;
+  const thumbs = { gen: 0, urls: [] };
+  function revokeThumbs() {
+    thumbs.gen += 1;
+    for (const u of thumbs.urls) URL.revokeObjectURL(u);
+    thumbs.urls.length = 0;
+  }
+  function thumbImg(sha) {
+    const img = document.createElement('img');
+    img.className = 'thumb';
+    img.alt = 'Ad image';
+    img.decoding = 'async';
+    const gen = thumbs.gen;
+    const missing = () => img.replaceWith(plain('span', 'Image not available.', 'meta'));
+    (async () => {
+      const opts = { headers: {}, credentials: 'omit' };
+      opts.headers[TOKEN_HEADER] = token;
+      try {
+        const resp = await fetch('/api/thumb/' + sha, opts);
+        if (!resp.ok) throw new Error('HTTP ' + resp.status);
+        const blob = await resp.blob();
+        if (blob.type !== 'image/jpeg') throw new Error('not a JPEG');
+        const url = URL.createObjectURL(blob);
+        if (gen !== thumbs.gen) { URL.revokeObjectURL(url); return; }
+        thumbs.urls.push(url);
+        img.src = url;
+      } catch (e) {
+        if (gen === thumbs.gen) missing();
+      }
+    })();
+    return img;
+  }
+  // Every "img-<sha256>" string anywhere in a payload, in order, unique.
+  function payloadRefs(payload) {
+    const found = [];
+    (function walk(v) {
+      if (typeof v === 'string') { const m = IMG_REF.exec(v); if (m && !found.includes(m[1])) found.push(m[1]); }
+      else if (Array.isArray(v)) v.forEach(walk);
+      else if (v && typeof v === 'object') Object.values(v).forEach(walk);
+    })(payload);
+    return found;
+  }
+  // The images to show beside an element: its own refs, else the unit's thumbnail for the
+  // elements that are about the image (visual, whole).
+  function elementImages(element, payload, unitThumb) {
+    const refs = payloadRefs(payload);
+    if (refs.length) return refs;
+    return (element === 'visual' || element === 'whole') && typeof unitThumb === 'string' && SHA.test(unitThumb) ? [unitThumb] : [];
+  }
+  function imagesBox(shas) {
+    const box = document.createElement('div');
+    box.className = 'imgs';
+    for (const sha of shas) box.append(thumbImg(sha));
+    return box;
+  }
+
   function optionLabel(type, opt) {
     if (type === 'score') return opt.key + ' · ' + opt.label;
     return opt.label;
@@ -277,7 +341,9 @@ li.row.done { opacity: .7; }
           renderPayload(inner, value, false);
           dd.append(inner);
         } else {
-          dd.append(text('span', show(value)));
+          const ref = typeof value === 'string' ? IMG_REF.exec(value) : null;
+          if (ref) dd.append(thumbImg(ref[1]));
+          dd.append(text('span', show(value), ref ? 'meta' : ''));
           if (truncated && key === 'text') dd.append(plain('span', ' …see more', 'cut'));
         }
         dl.append(text('dt', key), dd);
@@ -287,10 +353,15 @@ li.row.done { opacity: .7; }
     }
   }
 
-  function renderFullAd(details, full) {
+  function renderFullAd(details, full, thumb) {
     const dl = details.querySelector('dl');
     dl.replaceChildren();
     details.open = false;
+    if (typeof thumb === 'string' && SHA.test(thumb)) {
+      const dd = document.createElement('dd');
+      dd.append(thumbImg(thumb));
+      dl.append(plain('dt', 'Image'), dd);
+    }
     if (!full) { dl.append(plain('dd', 'The full ad is not in the workspace.', 'muted')); return; }
     const fields = [['Brand', full.brand], ['Platform', full.platform], ['Format', full.format],
       ['Headline', full.headline], ['Body', full.body], ['Description', full.description], ['Button (CTA)', full.cta]];
@@ -355,15 +426,18 @@ li.row.done { opacity: .7; }
 
   function renderCard() {
     const item = state.item;
+    revokeThumbs();
     setProgress();
     const ad = item.ad;
     $('adinfo').replaceChildren(text('span', ad.brand), plain('span', ' · '), text('span', ad.platform),
       plain('span', ' · '), text('span', ad.format));
     $('elabel').textContent = item.element_label || item.element;
     renderPayload($('payload'), item.payload, item.truncated);
+    const own = payloadRefs(item.payload).length > 0;  // already shown inside the payload
+    $('cardimg').replaceChildren(...(own ? [] : elementImages(item.element, item.payload, item.thumb).map(thumbImg)));
     $('cardcut').textContent = CUT_NOTE;
     $('cardcut').classList.toggle('hidden', !item.truncated);
-    renderFullAd($('cardfull'), item.full_ad);
+    renderFullAd($('cardfull'), item.full_ad, item.thumb);
     $('question').textContent = item.question.plain || item.question.instructions || item.question_id;
     const routed = item.routed_to === 'human' ? ' (routed for review)' : '';
     $('qid').textContent = (item.question.title || '') + ' · ' + item.question_id + routed;
@@ -388,6 +462,7 @@ li.row.done { opacity: .7; }
 
   async function loadCard() {
     if (state.pos >= state.queue.length) {
+      revokeThumbs();
       hide('ad', 'judgment', 'review');
       unhide('done');
       setProgress();
@@ -664,13 +739,14 @@ li.row.done { opacity: .7; }
 
   function renderAd() {
     const a = ctl.state, ad = a.ad;
+    revokeThumbs();
     hide('done');
     unhide('adview');
     blurActive();
     const full = ad.full_ad || {};
     $('adwho').textContent = full.brand || '';
     $('adwhat').replaceChildren(text('span', full.platform || ''), plain('span', ' · '), text('span', full.format || ''));
-    renderFullAd($('adfull'), ad.full_ad);
+    renderFullAd($('adfull'), ad.full_ad, ad.thumb);
     $('prev-ad').disabled = a.pos === 0;
     $('next-ad').textContent = a.pos + 1 >= a.queue.length ? 'Finish (J)' : 'Next ad (J)';
     const groups = $('groups');
@@ -685,12 +761,16 @@ li.row.done { opacity: .7; }
       seen.className = 'seen';
       const dl = document.createElement('dl');
       renderPayload(dl, g.payload, g.truncated);
+      const shas = elementImages(g.element, g.payload, ad.thumb);
       if (g.element === 'whole') {
+        // The payload is folded away, so its images go beside the rows too.
         const d = document.createElement('details');
         d.append(plain('summary', 'What Jev saw (the parts above, together)'), dl);
         seen.append(d);
+        if (shas.length) seen.append(imagesBox(shas));
       } else {
         seen.append(dl);
+        if (shas.length && !payloadRefs(g.payload).length) seen.append(imagesBox(shas));
       }
       if (g.truncated) seen.append(plain('p', CUT_NOTE, 'note-cut'));
       box.append(seen);
@@ -712,6 +792,7 @@ li.row.done { opacity: .7; }
     progress: setProgress,
     status: setStatus,
     finished: () => {
+      revokeThumbs();
       $('groups').replaceChildren();
       rowNodes.length = 0;
       hide('adview');

@@ -184,3 +184,12 @@ def test_csp_adds_blob_images_and_nothing_broader(srv):
             assert "blob:" not in sources and "data:" not in sources, name
     assert "*" not in csp and "http" not in csp and "unsafe" not in csp
 
+
+def test_page_loads_thumbnails_as_blobs_with_the_token_and_revokes_them():
+    html = _html()
+    assert "'/api/thumb/' + " in html
+    assert "URL.createObjectURL(" in html and "URL.revokeObjectURL(" in html
+    assert "resp.blob()" in html
+    assert "alt = 'Ad image'" in html
+    assert "innerHTML" not in html
+    assert "/^img-([0-9a-f]{64})$/" in html
