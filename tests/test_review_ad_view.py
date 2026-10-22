@@ -394,7 +394,7 @@ def test_page_uses_no_html_injection_apis_and_links_safely():
 def test_page_csp_stays_strict(srv):
     _, headers, _ = _request(srv, "GET", "/", token=False)
     csp = headers["Content-Security-Policy"]
-    assert csp.startswith("default-src 'self'; img-src 'self' data:; script-src 'self' 'sha256-")
+    assert csp.startswith("default-src 'self'; img-src 'self' data: blob:; script-src 'self' 'sha256-")
     assert "unsafe" not in csp and "*" not in csp and "http" not in csp
     assert csp.endswith("base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
 

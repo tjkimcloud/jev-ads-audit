@@ -125,7 +125,7 @@ def test_index_served_with_strict_headers(srv):
     assert headers["Content-Type"].startswith("text/html")
     csp = headers["Content-Security-Policy"]
     assert csp.startswith(CSP_BASE)
-    assert CSP_BASE == "default-src 'self'; img-src 'self' data:"
+    assert CSP_BASE == "default-src 'self'; img-src 'self' data: blob:"
     assert "unsafe-inline" not in csp and "unsafe-eval" not in csp
     assert headers["X-Content-Type-Options"] == "nosniff"
     assert headers["X-Frame-Options"] == "DENY"

@@ -10,7 +10,7 @@ Security model (every ad and page string is untrusted):
     Origin must be this server's.
   - JSON escapes <, > and & as \\u003c etc. and all non-ASCII as \\uXXXX; the page inserts text
     with textContent only, and isolates bidi text with `unicode-bidi: isolate`.
-  - CSP `default-src 'self'; img-src 'self' data:`, plus sha256 hashes for the page's one inline
+  - CSP `default-src 'self'; img-src 'self' data: blob:`, plus sha256 hashes for the page's one inline
     script and style (no 'unsafe-inline'), and no framing.
 
   - The ad's library link is only passed on when safe_http_url accepts it (http or https with a
@@ -31,6 +31,12 @@ API (all need the token):
   POST /api/confirm-all        ads mode: {index, unit_id, judgment_ids} -> 201 {confirmed: [ids]};
                                409 if unit_id isn't the ad at index; confirms only the listed
                                ids that are untouched this session and still current
+  GET  /api/thumb/<sha256>     the JPEG thumbnail <ws>/media/thumbs/<sha256>.jpg, only if an asset
+                               row has that sha256 and the file resolves inside media/thumbs/;
+                               the page shows it through a blob: URL (hence img-src blob:)
+
+The ad and judgment JSON carry `thumb`: the sha256 of the unit's first current non-logo asset
+with a thumbnail, or null. Payload strings "img-<sha256>" are image refs the page also shows.
 """
 
 from __future__ import annotations
@@ -81,13 +87,15 @@ from adsaudit.review.queue import (
 
 HOST = "127.0.0.1"
 TOKEN_HEADER = "X-Adsaudit-Token"
-CSP_BASE = "default-src 'self'; img-src 'self' data:"
+CSP_BASE = "default-src 'self'; img-src 'self' data: blob:"
 MAX_BODY = 64 * 1024
 MAX_NOTE = 2000
 MAX_REVIEWER = 100
 DECISIONS = ("confirm", "correct", "skip")
 _JUDGMENT_PATH = re.compile(r"^/api/judgment/([1-9][0-9]{0,18})$")
 _AD_PATH = re.compile(r"^/api/ad/(0|[1-9][0-9]{0,8})$")
+_THUMB_PATH = re.compile(r"^/api/thumb/([0-9a-f]{64})$")
+MAX_THUMB = 4 * 1024 * 1024
 MODES = ("ads", "cards")
 MAX_URL = 2048
 MAX_ID = 2**63 - 1  # SQLite INTEGER PRIMARY KEY range
@@ -219,6 +227,7 @@ class ReviewServer(ThreadingHTTPServer):
         only_questions: Collection[str] | None = None,
     ):
         self.db_path = db_path
+        self.ws_root = db_path.parent
         self.ws = ws
         self.reviewer = reviewer
         self.mode = mode
@@ -302,6 +311,38 @@ class ReviewServer(ThreadingHTTPServer):
         }
 
     @staticmethod
+    def _unit_thumb(conn: sqlite3.Connection, unit_id: str) -> str | None:
+        """The sha256 of the unit's first current non-logo asset with a thumbnail (unit = variant)."""
+        r = conn.execute(
+            "SELECT sha256 FROM current_assets WHERE variant_id = ? AND kind != 'logo' "
+            "AND thumb_path IS NOT NULL AND sha256 IS NOT NULL ORDER BY position, asset_id LIMIT 1",
+            (unit_id,),
+        ).fetchone()
+        return r["sha256"] if r is not None else None
+
+    def thumb(self, sha256: str) -> bytes | None:
+        """The thumbnail bytes for an asset's sha256, or None. The path is built from the validated
+        hex digest (never from the database) and must resolve, symlinks followed, to a regular file
+        directly inside <ws>/media/thumbs/."""
+        if not re.fullmatch(r"[0-9a-f]{64}", sha256):
+            return None
+        with closing(self.open_db()) as conn:
+            known = conn.execute("SELECT 1 FROM assets WHERE sha256 = ? LIMIT 1", (sha256,)).fetchone()
+        if known is None:
+            return None
+        thumbs = (self.ws_root / "media" / "thumbs").resolve()
+        try:
+            path = (thumbs / f"{sha256}.jpg").resolve(strict=True)
+        except (OSError, RuntimeError):
+            return None
+        if path.parent != thumbs or not path.is_file() or path.stat().st_size > MAX_THUMB:
+            return None
+        try:
+            return path.read_bytes()
+        except OSError:
+            return None
+
+    @staticmethod
     def _truncated(facts: str | None) -> bool:
         try:
             value = json.loads(facts) if facts else None
@@ -352,6 +393,7 @@ class ReviewServer(ThreadingHTTPServer):
                 "SELECT facts FROM elements WHERE unit_id = ? AND element = ?", (row["unit_id"], row["element"])
             ).fetchone()
             full_ad = self._full_ad(conn, row["variant_id"])
+            thumb = self._unit_thumb(conn, row["unit_id"])
         return {
             **self._row(row),
             "unit_id": row["unit_id"],
@@ -362,6 +404,7 @@ class ReviewServer(ThreadingHTTPServer):
             "payload": json.loads(row["payload"]) if row["payload"] else None,
             "ad": {"record_id": row["record_id"], "platform": row["platform"], "format": row["format"], "brand": row["brand"]},
             "full_ad": full_ad,
+            "thumb": thumb,
             "reviews": [dict(r) for r in reviews],
         }
 
@@ -388,6 +431,7 @@ class ReviewServer(ThreadingHTTPServer):
             }
             variant = next(iter(elements.values()))["variant_id"] if elements else None
             full_ad = self._full_ad(conn, variant) if variant else None
+            thumb = self._unit_thumb(conn, item.unit_id)
         groups: list[dict] = []
         for row in rows:
             if not groups or groups[-1]["element"] != row["element"]:
@@ -400,7 +444,7 @@ class ReviewServer(ThreadingHTTPServer):
                     "rows": [],
                 })
             groups[-1]["rows"].append(self._row(row))
-        return {"index": index, "unit_id": item.unit_id, "full_ad": full_ad, "groups": groups}
+        return {"index": index, "unit_id": item.unit_id, "full_ad": full_ad, "thumb": thumb, "groups": groups}
 
     def add_review(self, body: Any) -> int:
         if not isinstance(body, dict):
@@ -492,7 +536,9 @@ class _Handler(BaseHTTPRequestHandler):
 
     # -- responses ---------------------------------------------------------------------------
 
-    def _send(self, status: HTTPStatus, body: bytes, content_type: str, *, csp: str | None = None) -> None:
+    def _send(
+        self, status: HTTPStatus, body: bytes, content_type: str, *, csp: str | None = None, cache: str = "no-store"
+    ) -> None:
         self.send_response(status)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(body)))
@@ -500,7 +546,7 @@ class _Handler(BaseHTTPRequestHandler):
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("X-Frame-Options", "DENY")
         self.send_header("Referrer-Policy", "no-referrer")
-        self.send_header("Cache-Control", "no-store")
+        self.send_header("Cache-Control", cache)
         self.end_headers()
         self.wfile.write(body)
 
@@ -564,6 +610,12 @@ class _Handler(BaseHTTPRequestHandler):
                 self._json(HTTPStatus.OK, self.server.session())
             elif path in ("/api/review", "/api/confirm-all"):
                 self._error(HTTPStatus.METHOD_NOT_ALLOWED, "use POST")
+            elif m := _THUMB_PATH.match(path):
+                data = self.server.thumb(m.group(1))
+                if data is None:
+                    self._error(HTTPStatus.NOT_FOUND, "no thumbnail for that image")
+                else:
+                    self._send(HTTPStatus.OK, data, "image/jpeg", cache="private, max-age=300")
             elif m := _AD_PATH.match(path):
                 ad = self.server.ad(int(m.group(1)))
                 if ad is None:
