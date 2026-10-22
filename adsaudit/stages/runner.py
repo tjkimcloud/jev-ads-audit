@@ -5,13 +5,15 @@ Jev model and the providers map, then runs the requested stages in STAGES order:
 
   normalize  raw JSON files in `raw_dir` -> advertisers, ads, variants, assets (then the search
              text index is rebuilt, see adsaudit.search.index)
+  media      current image assets -> downloaded, prepared for Jev, stored under <workspace>/media
+             (network: fetches ad images; `media_limit` caps the downloads)
   elements   current variants -> element rows
   judge      pending elements -> Jev judgments
 
 Before judge it plans a dry run and reports the estimate. If the estimate, padded by HEADROOM,
 is above `budgets.confirm_above_usd`, it asks `confirm(prompt)` first (skipped with yes=True);
-a "no" stops the run. With dry_run=True, judge only plans (normalize and elements are local and
-free, so they still run). The run finishes as succeeded, or failed on any error, a declined
+a "no" stops the run. With dry_run=True, judge only plans (normalize, media and elements are
+free, so they still run; media does use the network). The run finishes as succeeded, or failed on any error, a declined
 confirmation, or the Jev spend cap.
 """
 
@@ -34,9 +36,10 @@ from adsaudit.paths import WorkspacePaths
 from adsaudit.search.index import refresh_text_index
 from adsaudit.stages.elements import build_elements
 from adsaudit.stages.judge import judge
+from adsaudit.stages.media import fetch_media
 from adsaudit.stages.normalize import normalize
 
-STAGES = ("normalize", "elements", "judge")
+STAGES = ("normalize", "media", "elements", "judge")
 
 
 @dataclass(frozen=True)
@@ -47,6 +50,7 @@ class RunOptions:
     limit: int | None = None
     dry_run: bool = False
     yes: bool = False
+    media_limit: int | None = None  # download at most N images in the media stage
 
 
 def parse_stages(text: str) -> tuple[str, ...]:
@@ -90,6 +94,7 @@ def run_pipeline(
         "providers": dict(ws.providers),
         "mode": opts.mode,
         "limit": opts.limit,
+        "media_limit": opts.media_limit,
         "dry_run": opts.dry_run,
     }
     raw_dir = Path(opts.raw_dir) if opts.raw_dir is not None else paths.raw
@@ -104,6 +109,8 @@ def run_pipeline(
                 if stage == "normalize":
                     out(describe(stage, normalize(conn, ws, raw_dir, run_id, ws_root=paths.root)))
                     refresh_text_index(conn)  # keep `adsaudit search` in step with the new copy
+                elif stage == "media":
+                    out(describe(stage, fetch_media(conn, ws, run_id, ws_root=paths.root, limit=opts.media_limit)))
                 elif stage == "elements":
                     out(describe(stage, build_elements(conn, ws, run_id, ws_root=paths.root)))
                 else:

@@ -1,4 +1,4 @@
-"""Command line: `adsaudit [-w WORKSPACE] {init,status,estimate,run,import-csv,review,eval,search,export}`.
+"""Command line: `adsaudit [-w WORKSPACE] {init,status,estimate,run,media,import-csv,review,eval,search,export}`.
 
 Exit codes: 0 ok, 1 internal failure (e.g. a migration could not be applied), 2 something the
 user can fix (bad config, missing workspace, foreign database, bad arguments), 3 `search`
@@ -284,6 +284,13 @@ def cmd_run(args: argparse.Namespace, out: Console) -> int:
     return 0
 
 
+def cmd_media(args: argparse.Namespace, out: Console) -> int:
+    paths, ws = _load(args)
+    opts = RunOptions(stages=("media",), media_limit=args.limit)
+    run_pipeline(paths, ws, opts, confirm=_ask, out=lambda line: _say(out, line))
+    return 0
+
+
 def cmd_import_csv(args: argparse.Namespace, out: Console) -> int:
     paths, _ = _load(args)
     out_dir = Path(args.out).expanduser() if args.out else paths.raw
@@ -457,18 +464,32 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_run = sub.add_parser(
         "run",
-        help="run pipeline stages (normalize, elements, judge) under one recorded run",
+        help="run pipeline stages (normalize, media, elements, judge) under one recorded run",
         description="Run the given stages in pipeline order under one run. Before judge, shows the Jev "
         "estimate and asks for confirmation when it is above budgets.confirm_above_usd (skip with --yes). "
-        "--dry-run still runs normalize and elements (local, free) but only plans judge: no Jev calls.",
+        "--dry-run still runs normalize, media and elements (free; media downloads ad images) but only "
+        "plans judge: no Jev calls.",
     )
-    p_run.add_argument("--stages", required=True, metavar="LIST", help="comma-separated: normalize,elements,judge")
+    p_run.add_argument(
+        "--stages", required=True, metavar="LIST", help="comma-separated: normalize,media,elements,judge"
+    )
     p_run.add_argument("--raw", metavar="DIR", help="folder of raw JSON records (default: <workspace>/raw)")
     p_run.add_argument("--mode", choices=("pilot", "full"), default="pilot", help="spend-guard mode (default: pilot)")
     p_run.add_argument("--limit", type=_positive_int, metavar="N", help="judge at most N creative units")
     p_run.add_argument("--dry-run", action="store_true", help="plan and estimate judge without calling Jev")
     p_run.add_argument("--yes", action="store_true", help="don't ask before spending")
     p_run.set_defaults(func=cmd_run)
+
+    p_media = sub.add_parser(
+        "media",
+        help="download current ad images and prepare them for Jev (the media stage on its own)",
+        description="Download each current image asset (image, carousel card, document page, logo, video "
+        "poster) and store a Jev-ready JPEG and a thumbnail under <workspace>/media. Polite: one request "
+        "per second per host, public addresses only. Already prepared assets are skipped. Same as "
+        "`run --stages media`.",
+    )
+    p_media.add_argument("--limit", type=_positive_int, metavar="N", help="download at most N images")
+    p_media.set_defaults(func=cmd_media)
 
     p_csv = sub.add_parser(
         "import-csv",
