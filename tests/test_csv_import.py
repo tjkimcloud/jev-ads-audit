@@ -173,3 +173,46 @@ def test_case_collision_with_a_file_already_in_out_dir(tmp_path):
     # Re-importing the same ad overwrites its own file.
     csv_to_raw(_write(tmp_path / "one.csv", [_row(library_id="ABC", body="Updated")]), "google", out)
     assert len(list(out.iterdir())) == 2 and _ads(out)["ABC"].variants[0].body == "Updated"
+
+
+# --- Thought Leader ads ----------------------------------------------------------------------------
+
+TL_COLUMNS = (*REQUIRED_COLUMNS, "is_thought_leader", "author")
+
+
+@pytest.mark.parametrize(("cell", "expected"), [
+    ("true", True), ("TRUE", True), ("1", True), ("yes", True), (" Yes ", True),
+    ("false", False), ("0", False), ("no", False), ("No", False), ("", False),
+])
+def test_is_thought_leader_column_sets_the_flag(tmp_path, cell, expected):
+    rows = [_row(is_thought_leader=cell, author="Pat Example")]
+    csv_to_raw(_write(tmp_path / "tl.csv", rows, columns=TL_COLUMNS), "linkedin", tmp_path / "out")
+    assert _ads(tmp_path / "out")["700100001"].flags.thought_leader is expected
+
+
+def test_thought_leader_column_is_optional(tmp_path):
+    csv_to_raw(_write(tmp_path / "plain.csv", [_row()]), "linkedin", tmp_path / "out")
+    assert _ads(tmp_path / "out")["700100001"].flags.thought_leader is False
+
+
+def test_bad_thought_leader_value_names_row_and_column_not_value(tmp_path):
+    rows = [_row(), _row(library_id="700100002", is_thought_leader="maybe-SECRET")]
+    with pytest.raises(UserError) as e:
+        csv_to_raw(_write(tmp_path / "tl.csv", rows, columns=TL_COLUMNS), "linkedin", tmp_path / "out")
+    msg = str(e.value)
+    assert "row 3: is_thought_leader" in msg and "SECRET" not in msg
+    assert not (tmp_path / "out").exists()
+
+
+def test_thought_leader_flag_reaches_the_ads_table(tmp_path):
+    root = tmp_path / "acme"
+    root.mkdir()
+    shutil.copy(ACME / "workspace.yaml", root / "workspace.yaml")
+    rows = [_row(is_thought_leader="yes", author="Pat Example"), _row(library_id="700100002", is_thought_leader="no")]
+    csv_to_raw(_write(tmp_path / "tl.csv", rows, columns=TL_COLUMNS), "linkedin", tmp_path / "out")
+    ws = load_workspace(root)
+    with database(root / "audit.db") as conn:
+        run_id = start_run(conn, ws.name, "competitor", {})
+        normalize(conn, ws, tmp_path / "out", run_id, ws_root=root)
+        flags = dict(conn.execute("SELECT record_id, is_thought_leader FROM ads").fetchall())
+    assert flags == {"linkedin:700100001": 1, "linkedin:700100002": 0}

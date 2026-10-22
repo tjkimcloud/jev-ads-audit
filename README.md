@@ -59,6 +59,21 @@ Keys go in `.env` (or your keychain), never in `workspace.yaml`. Set one Jev key
 
 Run commands against a workspace with `-w workspaces/<name>`.
 
+## CSV import
+
+`import-csv` reads a UTF-8 CSV (Excel's "CSV UTF-8" is fine) with one row per ad variant. Rows that share a `library_id` become variants of one ad, in row order; ad-level fields come from the ad's first row.
+
+Required columns: `library_id`, `advertiser_platform_id`, `advertiser_name`, `format`, `library_url`, `first_seen`, `last_seen`, `still_active`, `body`, `headline`, `description`, `cta_text`, `destination_url`, `image_url`, `regions` (semicolon-separated). Cells may be empty.
+
+Optional columns:
+
+| Column | Values | Effect |
+| --- | --- | --- |
+| `is_thought_leader` | `true`/`false`, `1`/`0`, `yes`/`no` (any case; empty = false) | Marks a LinkedIn Thought Leader ad: posted from an employee's profile and labelled "Promoted by" the company. The dashboard shows each brand's Thought Leader share and a badge on these ads. |
+| `author` | the person who posted it | Accepted but not stored yet. |
+
+Other extra columns are ignored. Every row is checked before anything is written; errors name the row and column, never the cell value.
+
 ## Reviewing judgments
 
 `review` opens a page where you check what Jev answered. By default it shows **one ad per screen** (ad view): every answer Jev gave about that ad, grouped by the part of the ad it looked at. Each group says what Jev saw:
