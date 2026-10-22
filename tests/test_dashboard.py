@@ -201,6 +201,7 @@ def test_market_map_pure_logic():
         {"brand": "B1", "subject": False, "labels": {"primary_pain": "a", "pains_present.b": 0.9, "pains_present.c": 0.2}},
         {"brand": "B1", "subject": False, "labels": {"primary_pain": "a"}},
         {"brand": "B2", "subject": False, "labels": {"primary_pain": "a"}},
+        *({"brand": "B2", "subject": False, "labels": {"primary_pain": "d" if i == 0 else "a"}} for i in range(9)),
         {"brand": "B3", "subject": False, "labels": {}},
         {"brand": "Me", "subject": True, "labels": {"primary_pain": "c"}},
     ]
@@ -209,8 +210,10 @@ def test_market_map_pure_logic():
     assert rows["B1"]["n"] == 2 and rows["B1"]["cells"] == {"a": 2, "b": 1, "c": 0, "d": 0}
     assert rows["B3"]["n"] == 0
     assert rows["Me"]["cells"]["c"] == 1
-    # c is used only by the subject brand: still open among competitors. a: 2 of 2 judged competitors.
-    assert m["open"] == ["c", "d"]
+    assert rows["B2"]["n"] == 10 and rows["B2"]["cells"]["d"] == 1
+    # c is used only by the subject brand: still open among competitors. a: both judged competitors
+    # use it heavily. b: only B1. d: B2 uses it in 1 of 10 ads, below the crowded share.
+    assert m["open"] == ["c"]
     assert m["crowded"] == ["a"]
 
 

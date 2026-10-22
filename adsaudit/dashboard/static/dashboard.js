@@ -207,18 +207,24 @@
   function profiles() {
     const root = body('profiles');
     if (!DATA.brands.length) { root.appendChild(el('p', { class: 'empty', text: 'No brands yet.' })); return; }
+    const empty = DATA.brands.filter(function (b) { return !b.units; });
+    if (empty.length) {
+      const note = el('p', { class: 'small sub' }, 'No current ads collected for: ');
+      empty.forEach(function (b, i) {
+        if (i) note.appendChild(document.createTextNode(', '));
+        note.appendChild(txt('span', b.name));
+        if (b.is_subject) note.appendChild(document.createTextNode(' (you)'));
+      });
+      root.appendChild(note);
+    }
     DATA.brands.forEach(function (b) {
+      if (!b.units) return;
       const sec = el('section', { class: 'brand card', 'aria-label': 'Profile' });
       const head = el('div', { class: 'brand-head' }, txt('h3', b.name));
       if (b.is_subject) head.appendChild(el('span', { class: 'you', text: 'you' }));
       head.appendChild(el('span', { class: 'sub small',
         text: b.ads + ' ads · ' + b.judged + ' of ' + b.units + ' creative variants judged' }));
       sec.appendChild(head);
-      if (!b.units) {
-        sec.appendChild(el('p', { class: 'empty', text: 'No current ads collected for this brand.' }));
-        root.appendChild(sec);
-        return;
-      }
       const charts = el('div', { class: 'charts' });
       Object.keys(b.dist).forEach(function (qid) {
         charts.appendChild(distChart(Q[qid] ? Q[qid].title : pretty(qid), qid, b.dist[qid]));

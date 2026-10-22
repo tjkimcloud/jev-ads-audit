@@ -97,6 +97,8 @@ footer { padding-bottom: 40px; color: var(--ink-2); }
 table.matrix { border-collapse: separate; border-spacing: 2px; font-size: 12px; }
 table.matrix th { font-weight: 600; color: var(--ink-2); text-align: left; padding: 4px 6px; vertical-align: bottom; }
 table.matrix th.opt { min-width: 84px; }
+table.matrix th[scope="row"] { white-space: nowrap; vertical-align: middle; }
+table.matrix th[scope="row"] .t { overflow-wrap: normal; }
 table.matrix td { padding: 6px; text-align: center; border-radius: 4px; font-variant-numeric: tabular-nums; min-width: 64px; }
 .tag { display: inline-block; font-size: 10px; font-weight: 700; letter-spacing: .04em; border-radius: 4px; padding: 0 4px; margin-top: 2px; border: 1px solid currentColor; }
 .tag.open { color: var(--accent-ink); }

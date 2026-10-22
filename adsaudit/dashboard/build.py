@@ -60,6 +60,8 @@ RATE_QUESTIONS = ("shows_product", "has_human_face", "text_heavy", "logo_promine
 CARD_LABELS = ("hook_type", "main_promise", "primary_pain", "offer_type", "visual_type")
 # Visual openings for the "open angles" list: a competitor share below this is "rarely".
 RARE_SHARE = 0.25
+# A competitor counts toward "crowded" only if at least this share of its judged ads use the angle.
+CROWDED_MIN_SHARE = 0.2
 STATIC = "adsaudit.dashboard"
 _SPACE = re.compile(r"\s+")
 _IMAGE_TYPES = ((b"\xff\xd8\xff", "image/jpeg"), (b"\x89PNG\r\n\x1a\n", "image/png"))
@@ -197,8 +199,9 @@ def _expressed(unit: dict, kind: str) -> set[str] | None:
 def angle_matrix(units: list[dict], kind: str, options: list[str]) -> dict:
     """Brand x option counts of judged units expressing each option, with open and crowded options.
 
-    open: no judged competitor ad expresses it. crowded: expressed by more than half of the
-    competitors that have judged ads, and by at least two of them. Both empty without judged
+    open: no judged competitor ad expresses it. crowded: more than half of the competitors that
+    have judged ads (and at least two of them) use it in at least CROWDED_MIN_SHARE of their
+    judged ads. Both empty without judged
     competitor ads (unknown, not "everything is open").
     """
     rows: dict[str, dict] = {}
@@ -213,9 +216,10 @@ def angle_matrix(units: list[dict], kind: str, options: list[str]) -> dict:
             if o in row["cells"]:
                 row["cells"][o] += 1
     competitors = [r for r in rows.values() if not r["subject"] and r["n"] > 0]
-    users = {o: sum(1 for r in competitors if r["cells"][o] > 0) for o in options}
-    open_ = [o for o in options if users[o] == 0] if competitors else []
-    crowded = [o for o in options if len(competitors) >= 2 and users[o] * 2 > len(competitors)]
+    open_ = [o for o in options if all(r["cells"][o] == 0 for r in competitors)] if competitors else []
+    heavy = {o: sum(1 for r in competitors if r["cells"][o] >= CROWDED_MIN_SHARE * r["n"] and r["cells"][o])
+             for o in options}
+    crowded = [o for o in options if len(competitors) >= 2 and heavy[o] * 2 > len(competitors)]
     ordered = sorted(rows.values(), key=lambda r: (not r["subject"], r["brand"]))
     return {"options": options, "rows": ordered, "open": open_, "crowded": crowded}
 
@@ -280,7 +284,8 @@ def _open_angles(market: dict, visual: list[dict]) -> list[str]:
     for kind in ANGLE_KINDS:
         m = market[kind]
         if m["open"]:
-            lines.append(f"No competitor {kind}: " + ", ".join(m["open"]))
+            names = ", ".join(o.replace("_", " ") for o in m["open"])
+            lines.append(f"No competitor ad uses these {kind}s: {names}")
     for key, what in (("product", "show the product"), ("faces", "show a human face")):
         rows = [v for v in visual if not v["subject"] and v[key]["n"] > 0]
         if rows and all(v[key]["yes"] / v[key]["n"] < RARE_SHARE for v in rows):
@@ -389,7 +394,7 @@ def collect(conn: sqlite3.Connection, ws: Workspace, ws_root: Path, *, max_image
             "channels": sorted({u["platform"] for u in units}), "formats": sorted({u["format"] for u in units}),
         },
         "packs": packs, "loaded_pack_version": resolved.pack_version if resolved else None,
-        "small_sample": [b["name"] for b in brands if b["ads"] < SMALL_SAMPLE and (b["ads"] or not b["is_subject"])],
+        "small_sample": [b["name"] for b in brands if 0 < b["ads"] < SMALL_SAMPLE],
         "small_sample_threshold": SMALL_SAMPLE,
         "judgments_total": total, "judgments_reviewed": reviewed,
         "images_embedded": len(images), "images_total": len({sha for sha, _ in wanted}), "max_images": max_images,
