@@ -22,7 +22,7 @@ from rich.table import Table
 
 from adsaudit.config.loader import load_workspace
 from adsaudit.config.schema import Workspace
-from adsaudit.dashboard.build import DEFAULT_MAX_IMAGES, build_dashboard
+from adsaudit.dashboard.build import COUNT_MODES, DEFAULT_MAX_IMAGES, build_dashboard
 from adsaudit.db.connection import MigrationError, database, transaction
 from adsaudit.errors import UserError
 from adsaudit.export.csv_export import export_csv
@@ -425,7 +425,7 @@ def cmd_search(args: argparse.Namespace, out: Console) -> int:
 def cmd_dashboard(args: argparse.Namespace, out: Console) -> int:
     paths, ws = _load(args)
     target = Path(args.out).expanduser().resolve() if args.out else None
-    path = build_dashboard(paths, ws, out=target, max_images=args.max_images)
+    path = build_dashboard(paths, ws, out=target, max_images=args.max_images, count=args.count)
     _say(out, str(path))
     return 0
 
@@ -600,6 +600,11 @@ def build_parser() -> argparse.ArgumentParser:
     p_dash.add_argument(
         "--max-images", type=_non_negative_int, default=DEFAULT_MAX_IMAGES, metavar="N",
         help=f"embed at most N thumbnails (default {DEFAULT_MAX_IMAGES}); the rest show 'image not embedded'",
+    )
+    p_dash.add_argument(
+        "--count", choices=COUNT_MODES, default="concepts",
+        help="concepts: a creative repeated under several records counts once (default, see `concepts`); "
+        "variants: every current variant counts",
     )
     p_dash.set_defaults(func=cmd_dashboard)
 
