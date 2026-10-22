@@ -1,19 +1,25 @@
 """A minimal Apify REST client (API v2) on `requests`: start an actor run, wait for it, read its dataset.
 
-Endpoints used (docs.apify.com/api/v2):
-  POST /v2/acts/{user~actor}/runs          start a run; body = the actor input (JSON)
+Endpoints used (docs.apify.com/api/v2; the older /v2/acts/ prefix still works, /v2/actors/ is canonical):
+  POST /v2/actors/{user~actor}/runs        start a run; body = the actor input (JSON)
        query: waitForFinish (s, max 60), timeout (s), memory (MB), maxItems, maxTotalChargeUsd
   GET  /v2/actor-runs/{runId}              run status; query waitForFinish (s, max 60)
   POST /v2/actor-runs/{runId}/abort        stop a run that is taking too long
   GET  /v2/datasets/{datasetId}/items      query: offset, limit, clean=true, format=json
+
+`maxItems` caps charges of pay-per-result actors only; `maxTotalChargeUsd` caps every pricing
+model (the three library actors we use are pay-per-event), so callers pass both. The run's
+`usageTotalUsd` can be preliminary right after it finishes: `run_actor` waits `settle_s`
+(10 s, per Apify's docs) and reads the run once more before returning it.
 
 Behaviour:
 - The token comes from APIFY_TOKEN (or is passed in). It is held in a _Secret (repr "***"), sent
   only in the Authorization header (never in a URL), checked to be printable ASCII without
   whitespace before any request, and redacted from every error message before truncation.
   Logs name the method, path and status only.
-- 429 and 500/502/503/504 are retried with jittered exponential backoff, or the numeric
-  Retry-After (capped at 60 s). Network errors are retried for reads; starting a run is retried
+- 429 and 500/502/503/504 are retried with Apify's documented backoff (a random wait between
+  DELAY and 2 x DELAY, DELAY starting at 0.5 s and doubling), or a numeric Retry-After (capped
+  at 60 s). Network errors are retried for reads; starting a run is retried
   only when the request surely did not arrive (connection errors), never after a read timeout,
   so a run is not started (and paid for) twice.
 - 401/403 raise ApifyAuthError. Other 4xx raise ApifyError with the API's message.
@@ -215,7 +221,8 @@ class ApifyClient:
                 last = f"HTTP {status}: {message}"
                 wait = _retry_after(resp)
             if attempt < self._max_retries:
-                pause = wait if wait is not None else min(2 ** (attempt - 1) + random.uniform(0, 0.5), MAX_RETRY_AFTER_S)
+                delay = 0.5 * 2 ** (attempt - 1)
+                pause = wait if wait is not None else min(random.uniform(delay, 2 * delay), MAX_RETRY_AFTER_S)
                 log.info("apify %s %s: attempt %d failed, retrying in %.1fs", method, path, attempt, pause)
                 self._sleep(pause)
         raise ApifyTransientError(f"Apify {method} {path} failed after {self._max_retries} attempts: {last}")
@@ -243,7 +250,7 @@ class ApifyClient:
         if memory_mb is not None:
             params["memory"] = int(memory_mb)
         params["waitForFinish"] = min(int(wait_s), MAX_WAIT_PER_CALL_S)
-        body = self._request("POST", f"/acts/{actor_path(actor_id)}/runs", params=params, body=run_input,
+        body = self._request("POST", f"/actors/{actor_path(actor_id)}/runs", params=params, body=run_input,
                              extra_wait_s=params["waitForFinish"], start=True)
         return ApifyRun.from_api(body.get("data") if isinstance(body, dict) else None)
 
@@ -269,9 +276,21 @@ class ApifyClient:
             run = self.get_run(run.id)
         return run
 
-    def run_actor(self, actor_id: str, run_input: dict, *, max_wait_s: float = 1800, **options: Any) -> ApifyRun:
-        """Start a run and wait for it. Returns the SUCCEEDED run, else raises ApifyRunFailed."""
+    def run_actor(self, actor_id: str, run_input: dict, *, max_wait_s: float = 1800, settle_s: float = 10,
+                  **options: Any) -> ApifyRun:
+        """Start a run and wait for it. Returns the SUCCEEDED run, else raises ApifyRunFailed.
+
+        After the run finishes, waits `settle_s` and reads it again so `usage_usd` is final.
+        """
         run = self.wait_for_run(self.start_run(actor_id, run_input, **options), max_wait_s=max_wait_s)
+        if settle_s > 0:
+            self._sleep(settle_s)
+            try:
+                settled = self.get_run(run.id, wait_s=0)
+                if settled.status == run.status:
+                    run = settled
+            except ApifyError as exc:
+                log.info("could not re-read Apify run %s for final costs: %s", run.id, exc)
         if run.status != "SUCCEEDED":
             detail = f": {self._clean(run.status_message)}" if run.status_message else ""
             raise ApifyRunFailed(run, f"Apify run {run.id} of {actor_id} ended {run.status}{detail}")

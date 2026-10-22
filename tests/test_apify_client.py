@@ -32,28 +32,34 @@ def test_errors_are_user_errors():
 
 def test_run_actor_starts_polls_and_reads_usage():
     s = FakeSession()
-    s.add("POST", "/acts/x~y/runs", FakeResponse(201, run_data("READY", usage=None)))
+    s.add("POST", "/actors/x~y/runs", FakeResponse(201, run_data("READY", usage=None)))
     s.add("GET", "/actor-runs/RUN1",
-          FakeResponse(200, run_data("RUNNING", usage=None)), FakeResponse(200, run_data("SUCCEEDED", usage=0.25)))
-    run = client(s).run_actor("x/y", {"q": 1}, max_items=40, max_total_charge_usd=0.5, timeout_s=600, memory_mb=1024)
+          FakeResponse(200, run_data("RUNNING", usage=None)), FakeResponse(200, run_data("SUCCEEDED", usage=0.2)),
+          FakeResponse(200, run_data("SUCCEEDED", usage=0.25)))
+    waits = []
+    c = ApifyClient(TOKEN, session=s, sleep=waits.append)
+    run = c.run_actor("x/y", {"q": 1}, max_items=40, max_total_charge_usd=0.5, timeout_s=600, memory_mb=1024)
+    # the settle re-read after SUCCEEDED gives the final cost
     assert (run.id, run.status, run.dataset_id, run.usage_usd) == ("RUN1", "SUCCEEDED", "DS1", 0.25)
+    assert waits == [10]
     start = s.calls[0]
     assert start.json == {"q": 1}
     assert start.params == {"maxItems": 40, "maxTotalChargeUsd": 0.5, "timeout": 600, "memory": 1024, "waitForFinish": 60}
     assert start.headers["Authorization"] == f"Bearer {TOKEN}"
     assert TOKEN not in start.url and all(TOKEN not in str(v) for v in start.params.values())
-    assert [c.params.get("waitForFinish") for c in s.calls[1:]] == [60, 60]
+    assert start.url == "https://api.apify.com/v2/actors/x~y/runs"
+    assert [c.params.get("waitForFinish") for c in s.calls[1:]] == [60, 60, 0]
 
 
 def test_run_actor_skips_polling_when_the_start_already_finished():
-    s = FakeSession().add("POST", "/acts/x~y/runs", FakeResponse(201, run_data("SUCCEEDED")))
-    run = client(s).run_actor("x~y", {})
+    s = FakeSession().add("POST", "/actors/x~y/runs", FakeResponse(201, run_data("SUCCEEDED")))
+    run = client(s).run_actor("x~y", {}, settle_s=0)
     assert run.status == "SUCCEEDED" and len(s.calls) == 1
 
 
 def test_failed_run_raises_with_the_run_attached():
     s = FakeSession()
-    s.add("POST", "/acts/x~y/runs", FakeResponse(201, run_data("RUNNING", usage=None)))
+    s.add("POST", "/actors/x~y/runs", FakeResponse(201, run_data("RUNNING", usage=None)))
     s.add("GET", "/actor-runs/RUN1", FakeResponse(200, run_data("FAILED", usage=0.03, message="blocked")))
     with pytest.raises(ApifyRunFailed) as e:
         client(s).run_actor("x~y", {})
@@ -63,7 +69,7 @@ def test_failed_run_raises_with_the_run_attached():
 def test_run_that_never_finishes_is_aborted():
     clock = iter(range(0, 10_000, 100))
     s = FakeSession()
-    s.add("POST", "/acts/x~y/runs", FakeResponse(201, run_data("RUNNING", usage=None)))
+    s.add("POST", "/actors/x~y/runs", FakeResponse(201, run_data("RUNNING", usage=None)))
     s.add("GET", "/actor-runs/RUN1", FakeResponse(200, run_data("RUNNING", usage=0.01)))
     s.add("POST", "/actor-runs/RUN1/abort", FakeResponse(200, run_data("ABORTING", usage=0.01)))
     with pytest.raises(ApifyRunFailed) as e:
@@ -103,7 +109,7 @@ def test_retries_429_and_5xx_honouring_retry_after():
     )
     c = ApifyClient(TOKEN, session=s, sleep=waits.append)
     assert c.get_run("RUN1").status == "SUCCEEDED"
-    assert waits[0] == 3 and len(waits) == 2
+    assert waits[0] == 3 and 1.0 <= waits[1] <= 2.0 and len(waits) == 2  # second: random in [DELAY, 2 DELAY]
 
 
 def test_gives_up_after_max_retries():
@@ -120,7 +126,7 @@ def test_network_errors_are_retried_for_reads():
 
 def test_a_read_timeout_on_start_is_not_retried():
     # The run may have started; starting it again could pay twice.
-    s = FakeSession().add("POST", "/acts/x~y/runs", requests.ReadTimeout("slow"))
+    s = FakeSession().add("POST", "/actors/x~y/runs", requests.ReadTimeout("slow"))
     with pytest.raises(ApifyTransientError):
         client(s).start_run("x~y", {})
     assert len(s.calls) == 1
@@ -135,7 +141,7 @@ def test_auth_errors_are_not_retried(status):
 
 
 def test_other_4xx_is_fatal_and_quotes_the_api_message():
-    s = FakeSession().add("POST", "/acts/x~y/runs", FakeResponse(400, {"error": {"type": "invalid-input", "message": "Input is not valid"}}))
+    s = FakeSession().add("POST", "/actors/x~y/runs", FakeResponse(400, {"error": {"type": "invalid-input", "message": "Input is not valid"}}))
     with pytest.raises(ApifyError) as e:
         client(s).start_run("x~y", {})
     assert "400" in str(e.value) and "Input is not valid" in str(e.value)
@@ -147,7 +153,7 @@ def test_token_never_appears_in_errors_or_logs(caplog):
     s = FakeSession()
     s.add("GET", "/actor-runs/A", FakeResponse(401, {"error": {"message": echo}}))
     s.add("GET", "/actor-runs/B", requests.ConnectionError(f"https://api.apify.com/?token={TOKEN}"))
-    s.add("POST", "/acts/x~y/runs", FakeResponse(400, None, text=f"<html>{TOKEN}</html>"))
+    s.add("POST", "/actors/x~y/runs", FakeResponse(400, None, text=f"<html>{TOKEN}</html>"))
     c = client(s, max_retries=1)
     messages = []
     for call in (lambda: c.get_run("A"), lambda: c.get_run("B"), lambda: c.start_run("x~y", {})):

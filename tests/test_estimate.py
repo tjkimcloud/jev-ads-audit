@@ -45,12 +45,12 @@ def _ws(**overrides):
 
 def test_full_estimate_matches_hand_calculation():
     # 2 brands x 10 ads = 20 ads; units are rounded up per line before pricing
-    # apify:     20 ads                          x 0.005     = 0.100
+    # apify:     20 ads                          x 0.0015    = 0.030
     # vision:    ceil(20 x 1.3) = 26 images      x 0.002     = 0.052
     # firecrawl: ceil(20 x 0.3) = 6 pages        x 0.002     = 0.012
     # jev:       20 x 7 x 900 = 126000 tokens    x 0.042e-6  = 0.005292
     # synth:     2 profiles                      x 0.10      = 0.200
-    # total 0.369292; gated = x 1.25 = 0.461615
+    # total 0.299292; gated = x 1.25 = 0.374115
     result = estimate(_ws(), "full")
     assert result.ads_by_channel == {"linkedin": 20}
     units = {i.key: i.units for i in result.items}
@@ -61,8 +61,8 @@ def test_full_estimate_matches_hand_calculation():
         "jev_input_token": 126000,
         "claude_profile": 2,
     }
-    assert result.total_usd == pytest.approx(0.369292)
-    assert result.gated_total_usd == pytest.approx(0.461615)
+    assert result.total_usd == pytest.approx(0.299292)
+    assert result.gated_total_usd == pytest.approx(0.374115)
 
 
 def test_pilot_uses_pilot_sample_and_skips_synthesis():
@@ -357,8 +357,8 @@ def test_acme_full_estimate_matches_hand_calculation():
     # Regions [US, UK] -> region units US + EU. IDs: Acme (li, meta, google, chatgpt), Globex (li, meta,
     # chatgpt), Initech (li, google, chatgpt). ChatGPT counts only brands with a chatgpt ID (all three).
     # (Before T5 every brand counted on every channel and regions were ignored: 765 ads.)
-    # linkedin: 3 brands x 100                    = 300 ads -> apify_linkedin_ad 300 x 0.005   = 1.500
-    # meta US:  2 brands x 30 assumed ("all")      =  60 ads -> apify_meta_ad      60 x 0.00075 = 0.045
+    # linkedin: 3 brands x 100                    = 300 ads -> apify_linkedin_ad 300 x 0.0015  = 0.450
+    # meta US:  2 brands x 30 assumed ("all")      =  60 ads -> apify_meta_ad      60 x 0.0058  = 0.348
     # meta EU:  2 brands x 30 assumed              =  60 ads -> meta_api_ad        60 x 0       = 0
     # google:   2 brands x 100 x 2 units           = 400 ads -> serpapi 2 x ceil(100/50) x 2 = 8 calls x 0.015 = 0.120
     # chatgpt:  3 brands x 25                      =  75 ads -> captured by hand, no collection cost = 0
@@ -366,7 +366,7 @@ def test_acme_full_estimate_matches_hand_calculation():
     # pages:    820 ads x 0.3 + 75 ads x 1         = 246 + 75 = 321 pages x 0.002          = 0.642
     # jev:      895 x 7 x 900                      = 5,638,500 tokens x 0.042e-6           = 0.236817
     # synth:    3 profiles x 0.10                                                          = 0.300
-    # total 1.500 + 0.045 + 0.120 + 1.762 + 0.642 + 0.236817 + 0.300 = 4.605817; gated x 1.25 = 5.75727125
+    # total 0.450 + 0.348 + 0.120 + 1.762 + 0.642 + 0.236817 + 0.300 = 3.858817; gated x 1.25 = 4.82352125
     result = estimate(_acme(), "full")
     assert dict(result.ads_by_channel) == {"linkedin": 300, "meta": 120, "google": 400, "chatgpt": 75}
     assert {k: i.units for k, i in _keys(result).items()} == {
@@ -379,8 +379,8 @@ def test_acme_full_estimate_matches_hand_calculation():
         "jev_input_token": 5_638_500,
         "claude_profile": 3,
     }
-    assert result.total_usd == pytest.approx(4.605817)
-    assert result.gated_total_usd == pytest.approx(5.75727125)
+    assert result.total_usd == pytest.approx(3.858817)
+    assert result.gated_total_usd == pytest.approx(4.82352125)
     assert result.brands_without_ids == {
         "meta": ("Initech Intel",),
         "google": ("Globex Leads",),

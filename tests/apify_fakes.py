@@ -68,7 +68,7 @@ def run_data(status="SUCCEEDED", run_id="RUN1", dataset="DS1", usage=0.012, mess
 def actor_session(actor_path: str, items: list[dict], *, usage=0.012, status="SUCCEEDED") -> FakeSession:
     """A session where one run of `actor_path` (e.g. "x~y") succeeds and its dataset holds `items`."""
     s = FakeSession()
-    s.add("POST", f"/acts/{actor_path}/runs", FakeResponse(201, run_data("RUNNING", usage=None)))
+    s.add("POST", f"/actors/{actor_path}/runs", FakeResponse(201, run_data("RUNNING", usage=None)))
     s.add("GET", "/actor-runs/RUN1", FakeResponse(200, run_data(status, usage=usage)))
     s.add("GET", "/datasets/DS1/items", FakeResponse(200, items, {"X-Apify-Pagination-Total": str(len(items))}))
     return s
