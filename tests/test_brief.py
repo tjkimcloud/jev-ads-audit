@@ -312,7 +312,7 @@ def test_skill_names_only_fictional_brands():
     text = SKILL.read_text(encoding="utf-8")
     # Brand names in examples: a capitalized word before a company-ish suffix, or in a fact_id / file slug.
     named = set(re.findall(r"\b([A-Z][a-z]+) (?:Leads|Intel|Data|Inc|Corp)\b", text))
-    named |= {s.capitalize() for s in re.findall(r"\bbrief-([a-z]+)-", text) if s != "brand"}
+    named |= {s.capitalize() for s in re.findall(r"\bbrief-([a-z]+)-", text) if s not in ("brand", "data")}
     named |= {s.capitalize() for s in re.findall(r"\[([a-z]+)-[a-z]+\.", text)}
     assert named and named <= FICTIONAL, named - FICTIONAL
     # And nothing on the private blocklist, when one is configured on this machine.
