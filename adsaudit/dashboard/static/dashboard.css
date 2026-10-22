@@ -76,6 +76,8 @@ footer { padding-bottom: 40px; color: var(--ink-2); }
 /* profiles */
 .brand { margin-bottom: 20px; }
 .brand-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 12px; margin-bottom: 12px; }
+.tl, .dup { display: inline-block; margin-left: 6px; border-radius: 999px; padding: 0 6px; font-size: 11px; font-weight: 600; border: 1px solid var(--series); color: var(--ink); }
+.dup { border-color: var(--ink-2); color: var(--ink-2); }
 .you { background: var(--series); color: #fff; border-radius: 999px; padding: 0 8px; font-size: 12px; font-weight: 600; }
 .charts { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 18px 24px; }
 .chart h4 .n { font-weight: 400; color: var(--muted); }

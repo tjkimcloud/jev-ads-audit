@@ -7,6 +7,10 @@ canonical RawAd JSON files (one per ad) that the normalize stage reads.
 - Rows sharing a `library_id` become variants of one ad, in row order. Ad-level fields come from
   the ad's first row. `image_url` becomes the variant's single image asset; `regions` is
   semicolon-separated. Windows line breaks inside cells become "\\n".
+- Optional column `is_thought_leader` (true/false, 1/0, yes/no, any case; empty = false) sets the
+  ad's flags.thought_leader: a LinkedIn Thought Leader ad, posted from an employee's profile and
+  "Promoted by" the company. Like other ad-level fields it comes from the ad's first row. An
+  `author` column is accepted but not stored (the schema has no author field yet).
 - All rows are validated before anything is written. Problems raise UserError naming the row
   number (as a spreadsheet shows it, header = row 1) and the column, never the cell value.
 """
@@ -34,6 +38,9 @@ ADAPTER_VERSION = "csv_import/1"
 _VARIANT_FIELDS = ("body", "headline", "description", "cta_text", "destination_url")
 _UNSAFE = re.compile(r"[^A-Za-z0-9._-]")
 _MAX_PROBLEMS = 20
+OPTIONAL_COLUMNS = ("is_thought_leader", "author")
+_TRUE = {"true", "1", "yes"}
+_FALSE = {"false", "0", "no"}
 
 
 def _cell(row: dict, column: str) -> str | None:
@@ -51,6 +58,12 @@ def _variant(row: dict) -> dict:
     return variant
 
 
+def _flag(row: dict, column: str) -> bool | None:
+    """A yes/no cell -> bool (empty or missing -> False); None when the value isn't recognised."""
+    value = (_cell(row, column) or "false").casefold()
+    return True if value in _TRUE else False if value in _FALSE else None
+
+
 def _record(platform: str, rows: list[dict], source_name: str, collected_at: str) -> dict:
     first = rows[0]
     return {
@@ -63,6 +76,7 @@ def _record(platform: str, rows: list[dict], source_name: str, collected_at: str
         "first_seen": _cell(first, "first_seen"),
         "last_seen": _cell(first, "last_seen"),
         "still_active": _cell(first, "still_active"),
+        "flags": {"thought_leader": bool(_flag(first, "is_thought_leader"))},
         "variants": [_variant(r) for r in rows],
         "provenance": {
             "source": "csv", "adapter_version": ADAPTER_VERSION, "collected_at": collected_at,
@@ -130,6 +144,8 @@ def csv_to_raw(csv_path: Path, platform: str, out_dir: Path, *, collected_at: st
                 if library_id is None:
                     problems.append(f"row {row_number}: library_id: missing")
                     continue
+                if _flag(row, "is_thought_leader") is None:
+                    problems.append(f"row {row_number}: is_thought_leader: expected true/false, 1/0 or yes/no")
                 groups.setdefault(library_id, []).append((row_number, row))
     except UnicodeDecodeError:
         raise UserError(f"{csv_path.name} must be UTF-8 encoded (in Excel: Save As > CSV UTF-8)") from None

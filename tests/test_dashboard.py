@@ -390,3 +390,104 @@ def test_page_script_uses_dom_apis_only():
 def test_static_blocks_cannot_close_their_tags():
     assert "</script" not in _static("dashboard.js").lower()
     assert "</style" not in _static("dashboard.css").lower()
+
+
+# --- concepts and Thought Leader ads ---------------------------------------------------------------
+
+
+def _same_creative(conn, units: list[str]) -> None:
+    conn.executemany(
+        "UPDATE variants SET headline = 'One fictional idea', body = 'The same fictional creative, promoted again.', "
+        "cta_text = 'Learn more' WHERE variant_id = ?", [(u,) for u in units])
+
+
+def twin_units_of(data: dict, ids: list[str]) -> list[dict]:
+    return [u for u in data["units"] if u["id"] in ids]
+
+
+def _brand(data: dict, name: str) -> dict:
+    return next(b for b in data["brands"] if b["name"] == name)
+
+
+def test_concept_counting_is_the_default_and_variants_is_a_toggle(capsys, judged):
+    with closing(_db(judged)) as conn, conn:
+        twins = [r[0] for r in conn.execute(
+            "SELECT v.variant_id FROM current_variants v JOIN ads a USING (record_id) "
+            "WHERE a.brand = 'Globex Leads' AND a.platform = 'linkedin' ORDER BY v.variant_id LIMIT 2")]
+        assert len(twins) == 2
+        _same_creative(conn, twins)
+        sid = "s-concepts"
+        conn.execute("INSERT INTO searches VALUES (?, (SELECT run_id FROM runs LIMIT 1), 'fictional idea', '{}', "
+                     "'2026-10-05T00:00:00+00:00', 2, 2, 0)", (sid,))
+        conn.executemany("INSERT INTO search_results VALUES (?, ?, 0.9, 'central', ?, 1)",
+                         [(sid, u, i) for i, u in enumerate(twins, 1)])
+    code, out, err = run(capsys, "-w", str(judged), "concepts")
+    assert code == 0, err
+    with closing(_db(judged)) as conn:
+        assert conn.execute("SELECT COUNT(DISTINCT concept_id) FROM variant_concepts WHERE variant_id IN (?, ?)",
+                            twins).fetchone()[0] == 1
+        globex_variants, globex_concepts = conn.execute(
+            "SELECT COUNT(*), COUNT(DISTINCT vc.concept_id) FROM current_variants v JOIN ads a USING (record_id) "
+            "JOIN variant_concepts vc ON vc.variant_id = v.variant_id WHERE a.brand = 'Globex Leads'").fetchone()
+        all_concepts = conn.execute("SELECT COUNT(*) FROM concepts").fetchone()[0]
+    assert globex_concepts < globex_variants
+
+    by_concept = _data(_build(capsys, judged).read_text(encoding="utf-8"))
+    by_variant = _data(_build(capsys, judged, "--count", "variants").read_text(encoding="utf-8"))
+    assert by_concept["meta"]["count_mode"] == "concepts" and by_concept["meta"]["unit_label"] == "concepts"
+    assert by_variant["meta"]["count_mode"] == "variants" and by_variant["meta"]["unit_label"] == "ads"
+    assert by_concept["meta"]["counts"]["concepts"] == all_concepts
+    assert by_concept["meta"]["concepts_missing"] == 0
+
+    gc, gv = _brand(by_concept, "Globex Leads"), _brand(by_variant, "Globex Leads")
+    hooked = [u for u in by_concept["units"] if u["brand"] == "Globex Leads" and "hook_type" in u["labels"]]
+    assert gv["dist"]["hook_type"]["n"] == len(hooked)
+    assert gc["dist"]["hook_type"]["n"] == len({u["concept"] for u in hooked}) == len(hooked) - 1
+    assert gc["counted"] == globex_concepts and gv["counted"] == globex_variants
+    assert gc["units"] == gv["units"] == globex_variants  # the gallery still has every variant
+    assert len(by_concept["units"]) == len(by_variant["units"])
+    rows_c = {r["brand"]: r for r in by_concept["market"]["pain"]["rows"]}
+    rows_v = {r["brand"]: r for r in by_variant["market"]["pain"]["rows"]}
+    pained = [u for u in by_variant["units"] if u["brand"] == "Globex Leads" and "primary_pain" in u["labels"]]
+    assert all(u in pained for u in twin_units_of(by_variant, twins))
+    assert rows_v["Globex Leads"]["n"] == len(pained)
+    assert rows_c["Globex Leads"]["n"] == len({u["concept"] for u in pained}) == len(pained) - 1
+    vis_c = {v["brand"]: v for v in by_concept["market"]["visual"]}
+    assert vis_c["Globex Leads"]["product"]["n"] <= globex_concepts
+
+    search_c = next(s for s in by_concept["searches"] if s["query"] == "fictional idea")
+    search_v = next(s for s in by_variant["searches"] if s["query"] == "fictional idea")
+    assert search_c["by_brand"] == [["Globex Leads", 1]] and search_v["by_brand"] == [["Globex Leads", 2]]
+
+    twin_units = [u for u in by_concept["units"] if u["id"] in twins]
+    assert len({u["concept"] for u in twin_units}) == 1
+    assert {u["concept_size"] for u in twin_units} == {2}
+
+
+def test_without_a_concepts_run_every_variant_is_its_own_concept(capsys, judged):
+    data = _data(_build(capsys, judged).read_text(encoding="utf-8"))
+    assert data["meta"]["count_mode"] == "concepts"
+    assert data["meta"]["concepts_missing"] == data["meta"]["counts"]["units"]
+    assert data["meta"]["counts"]["concepts"] == data["meta"]["counts"]["units"]
+
+
+def test_bad_count_mode_is_a_usage_error(capsys, judged):
+    with pytest.raises(SystemExit):
+        run(capsys, "-w", str(judged), "dashboard", "--count", "brands")
+
+
+def test_thought_leader_share_and_badge(capsys, judged):
+    with closing(_db(judged)) as conn, conn:
+        record = conn.execute(
+            "SELECT a.record_id FROM ads a JOIN current_variants v USING (record_id) WHERE a.brand = 'Globex Leads' "
+            "ORDER BY a.record_id LIMIT 1").fetchone()[0]
+        conn.execute("UPDATE ads SET is_thought_leader = 1 WHERE record_id = ?", (record,))
+        conn.execute("UPDATE ads SET is_thought_leader = 0 WHERE record_id != ?", (record,))
+        n_variants = conn.execute("SELECT COUNT(*) FROM current_variants WHERE record_id = ?", (record,)).fetchone()[0]
+    data = _data(_build(capsys, judged, "--count", "variants").read_text(encoding="utf-8"))
+    globex = _brand(data, "Globex Leads")
+    assert globex["tl"] == {"n": globex["counted"], "yes": n_variants}
+    assert all(b["tl"]["yes"] == 0 for b in data["brands"] if b["name"] != "Globex Leads")
+    assert {u["id"] for u in data["units"] if u["tl"]} == {u["id"] for u in data["units"] if u["record"] == record}
+    js = _static("dashboard.js")
+    assert "Thought Leader" in js and "u.tl" in js and "unit_label" in js

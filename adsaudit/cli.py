@@ -22,7 +22,7 @@ from rich.table import Table
 
 from adsaudit.config.loader import load_workspace
 from adsaudit.config.schema import Workspace
-from adsaudit.dashboard.build import DEFAULT_MAX_IMAGES, build_dashboard
+from adsaudit.dashboard.build import COUNT_MODES, DEFAULT_MAX_IMAGES, build_dashboard
 from adsaudit.db.connection import MigrationError, database, transaction
 from adsaudit.errors import UserError
 from adsaudit.export.csv_export import export_csv
@@ -43,6 +43,7 @@ from adsaudit.search.report import (
 )
 from adsaudit.search.run import SearchOptions, run_search
 from adsaudit.sources.csv_import import csv_to_raw
+from adsaudit.stages.concepts import build_concepts
 from adsaudit.stages.eval import run_eval
 from adsaudit.stages.runner import RunOptions, parse_stages, requests_for_eval, run_pipeline
 
@@ -285,6 +286,15 @@ def cmd_run(args: argparse.Namespace, out: Console) -> int:
     return 0
 
 
+def cmd_concepts(args: argparse.Namespace, out: Console) -> int:
+    paths, _ = _load(args)
+    with database(paths.db) as conn:
+        report = build_concepts(conn)
+    for line in report.lines():
+        _say(out, line)
+    return 0
+
+
 def cmd_media(args: argparse.Namespace, out: Console) -> int:
     paths, ws = _load(args)
     opts = RunOptions(stages=("media",), media_limit=args.limit)
@@ -372,6 +382,7 @@ def cmd_search(args: argparse.Namespace, out: Console) -> int:
         competitors_only=args.competitors_only,
         no_jev=args.no_jev,
         yes=args.yes,
+        count=args.count,
     )
     result = run_search(paths, ws, opts, confirm=_ask, out=lambda line: _say(out, line))
 
@@ -397,8 +408,8 @@ def cmd_search(args: argparse.Namespace, out: Console) -> int:
 
     s = result.summary
     out.print("Angle summary")
-    _say(out, "  Matches by brand: " + (", ".join(f"{b} {n}" for b, n in s.by_brand) or "none"))
-    _say(out, f"  Competitor matches: {s.competitor_matches} ({s.judged_competitor_matches} judged)")
+    _say(out, f"  Matches by brand ({s.unit_label}): " + (", ".join(f"{b} {n}" for b, n in s.by_brand) or "none"))
+    _say(out, f"  Competitor matches: {s.competitor_matches} {s.unit_label} ({s.judged_competitor_matches} judged)")
     for qid in DISTRIBUTION_QUESTIONS:
         _say(out, f"  {qid}: " + (", ".join(f"{v} {n}" for v, n in s.distributions[qid]) or "no data"))
     for kind in ANGLE_KINDS:
@@ -415,7 +426,7 @@ def cmd_search(args: argparse.Namespace, out: Console) -> int:
 def cmd_dashboard(args: argparse.Namespace, out: Console) -> int:
     paths, ws = _load(args)
     target = Path(args.out).expanduser().resolve() if args.out else None
-    path = build_dashboard(paths, ws, out=target, max_images=args.max_images)
+    path = build_dashboard(paths, ws, out=target, max_images=args.max_images, count=args.count)
     _say(out, str(path))
     return 0
 
@@ -483,14 +494,14 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_run = sub.add_parser(
         "run",
-        help="run pipeline stages (normalize, media, elements, judge) under one recorded run",
+        help="run pipeline stages (normalize, media, elements, concepts, judge) under one recorded run",
         description="Run the given stages in pipeline order under one run. Before judge, shows the Jev "
         "estimate and asks for confirmation when it is above budgets.confirm_above_usd (skip with --yes). "
         "--dry-run still runs normalize, media and elements (free; media downloads ad images) but only "
         "plans judge: no Jev calls.",
     )
     p_run.add_argument(
-        "--stages", required=True, metavar="LIST", help="comma-separated: normalize,media,elements,judge"
+        "--stages", required=True, metavar="LIST", help="comma-separated: normalize,media,elements,concepts,judge"
     )
     p_run.add_argument("--raw", metavar="DIR", help="folder of raw JSON records (default: <workspace>/raw)")
     p_run.add_argument("--mode", choices=("pilot", "full"), default="pilot", help="spend-guard mode (default: pilot)")
@@ -509,6 +520,15 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_media.add_argument("--limit", type=_positive_int, metavar="N", help="download at most N images")
     p_media.set_defaults(func=cmd_media)
+
+    p_concepts = sub.add_parser(
+        "concepts",
+        help="group repeated creatives into concepts (the concepts stage on its own)",
+        description="Group the current variants of each brand + platform whose copy is identical or nearly "
+        "identical (and, when both have images, whose images match) into concepts, so reports count a "
+        "repeated creative once. Free, no network. Rebuilt in full each time. Same as `run --stages concepts`.",
+    )
+    p_concepts.set_defaults(func=cmd_concepts)
 
     p_csv = sub.add_parser(
         "import-csv",
@@ -567,6 +587,11 @@ def build_parser() -> argparse.ArgumentParser:
     p_search.add_argument("--competitors-only", action="store_true", help="leave out the subject brand's own ads")
     p_search.add_argument("--no-jev", action="store_true", help="keyword matching only: free, works offline")
     p_search.add_argument("--yes", action="store_true", help="don't ask before spending")
+    p_search.add_argument(
+        "--count", choices=COUNT_MODES, default="concepts",
+        help="angle summary counts: concepts (a creative repeated under several records counts once, default) "
+        "or variants",
+    )
     p_search.set_defaults(func=cmd_search)
 
     p_dash = sub.add_parser(
@@ -581,6 +606,11 @@ def build_parser() -> argparse.ArgumentParser:
     p_dash.add_argument(
         "--max-images", type=_non_negative_int, default=DEFAULT_MAX_IMAGES, metavar="N",
         help=f"embed at most N thumbnails (default {DEFAULT_MAX_IMAGES}); the rest show 'image not embedded'",
+    )
+    p_dash.add_argument(
+        "--count", choices=COUNT_MODES, default="concepts",
+        help="concepts: a creative repeated under several records counts once (default, see `concepts`); "
+        "variants: every current variant counts",
     )
     p_dash.set_defaults(func=cmd_dashboard)
 

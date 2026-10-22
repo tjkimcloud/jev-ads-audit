@@ -22,6 +22,7 @@ from adsaudit.search import index
 from adsaudit.search.relevance import QUESTIONS, build_state
 from adsaudit.search.run import SearchOptions, run_search
 from adsaudit.stages import judge as judge_mod
+from adsaudit.stages.concepts import build_concepts
 from adsaudit.stages.judge import reservation_tokens
 from tests.search_data import (
     FakeJev,
@@ -553,3 +554,70 @@ def test_cli_terminal_output_escapes_control_characters(capsys, paths, jev):
     code, out, err = _cli(capsys, "-w", str(paths.root), "search", "credit limits", "--yes")
     assert code == 0, err
     assert "\x1b" not in out and "\u202e" not in out
+
+
+# --- counting by concept ---------------------------------------------------------------------------
+
+TWIN = "credit limits hold your whole team back every single month"
+
+
+def _twins(conn):
+    early = add_ad(conn, "linkedin:11", brand="Globex Leads", body=TWIN, run_id="20261001T000000000000Z-aaaaaa")
+    late = add_ad(conn, "linkedin:12", brand="Globex Leads", body=TWIN, run_id="20261002T000000000000Z-aaaaaa")
+    for unit, promise in ((early, "save_time"), (late, "grow_revenue")):
+        add_element(conn, unit, "body", {"text": TWIN})
+        add_judgment(conn, unit, "body", "main_promise", choice(promise))
+    other = add_ad(conn, "linkedin:13", brand="Initech Intel", body="credit limits are gone")
+    add_element(conn, other, "body", {"text": "credit limits are gone"})
+    add_judgment(conn, other, "body", "main_promise", choice("save_money"))
+    build_concepts(conn)
+
+
+def test_search_summary_counts_concepts_by_default(paths, jev):
+    _seed(paths, _twins)
+    outcome, _ = _search(paths, query="credit limits")
+    assert len(outcome.matches) == 3  # the match list still shows every variant
+    s = outcome.summary
+    assert s.count_mode == "concepts" and s.unit_label == "concepts"
+    assert dict(s.by_brand) == {"Globex Leads": 1, "Initech Intel": 1}
+    assert s.competitor_matches == 2 and s.judged_competitor_matches == 2
+    # The concept is judged through its representative, the earliest-collected copy.
+    assert dict(s.distributions["main_promise"]) == {"save_time": 1, "save_money": 1}
+
+
+def test_search_count_variants(paths, jev):
+    _seed(paths, _twins)
+    outcome, _ = _search(paths, query="credit limits", count="variants")
+    s = outcome.summary
+    assert s.count_mode == "variants" and s.unit_label == "ads"
+    assert dict(s.by_brand) == {"Globex Leads": 2, "Initech Intel": 1}
+    assert dict(s.distributions["main_promise"]) == {"save_time": 1, "grow_revenue": 1, "save_money": 1}
+    md = outcome.md_path.read_text(encoding="utf-8")
+    assert "| Brand | Ads |" in md
+
+
+def test_concept_member_stands_in_when_the_representative_did_not_match():
+    from adsaudit.search.index import Unit
+    from adsaudit.search.report import Match, summarize
+
+    def unit(uid, concept, rep):
+        return Unit(uid, uid.split("#")[0], "Globex Leads", "linkedin", False, concept_id=concept, representative=rep)
+
+    a = Match(unit("linkedin:2#v0", "c1", "linkedin:1#v0"), 0.9, "central")
+    b = Match(unit("linkedin:3#v0", "c1", "linkedin:1#v0"), 0.8, "central")
+    a.angles["main_promise"], b.angles["main_promise"] = "save_time", "grow_revenue"
+    s = summarize([a, b], None)
+    assert dict(s.by_brand) == {"Globex Leads": 1}
+    assert dict(s.distributions["main_promise"]) == {"save_time": 1}  # the best-ranked member
+
+
+def test_cli_search_count_flag(capsys, paths, jev):
+    _seed(paths, _twins)
+    code, out, err = _cli(capsys, "-w", str(paths.root), "search", "credit limits", "--yes")
+    assert code == 0, err
+    assert "Matches by brand (concepts): Globex Leads 1" in out
+    code, out, err = _cli(capsys, "-w", str(paths.root), "search", "credit limits", "--yes", "--count", "variants")
+    assert code == 0, err
+    assert "Matches by brand (ads): Globex Leads 2" in out
+    with pytest.raises(SystemExit):
+        _cli(capsys, "-w", str(paths.root), "search", "credit limits", "--count", "brands")

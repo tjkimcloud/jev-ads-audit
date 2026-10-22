@@ -39,7 +39,7 @@ from adsaudit.packs import load_packs
 from adsaudit.paths import WorkspacePaths
 from adsaudit.search.index import ensure_text_index, fts_expression, load_units, select_candidates
 from adsaudit.search.relevance import ROLES, check_relevance, normalize_topic, plan, summarize_estimate
-from adsaudit.search.report import AngleSummary, Match, attach_angles, summarize, write_reports
+from adsaudit.search.report import COUNT_MODES, AngleSummary, Match, attach_angles, summarize, write_reports
 
 ROLE_ORDER = {role: i for i, role in enumerate(ROLES)}
 CLOSEST_N = 5
@@ -62,6 +62,7 @@ class SearchOptions:
     no_jev: bool = False
     yes: bool = False
     concurrency: int = 8
+    count: str = "concepts"  # angle summary: "concepts" (each concept once) or "variants"
 
 
 @dataclass
@@ -133,6 +134,8 @@ def _check(opts: SearchOptions) -> None:
         raise UserError(f"--min-relevance must be a number from 0 to 1, got {mr!r}")
     if isinstance(opts.limit, bool) or not isinstance(opts.limit, int) or opts.limit < 1:
         raise UserError(f"--limit must be a whole number of at least 1, got {opts.limit!r}")
+    if opts.count not in COUNT_MODES:
+        raise UserError(f"--count must be one of {', '.join(COUNT_MODES)}, got {opts.count!r}")
     fts_expression(opts.query)  # UserError when the query has no searchable words
 
 
@@ -163,7 +166,7 @@ def run_search(
     manifest = {
         "command": "search", "query": topic, "query_as_typed": opts.query, "filters": filters,
         "model": None if opts.no_jev else _model(ws), "providers": dict(ws.providers),
-        "pack_version": resolved.pack_version,
+        "pack_version": resolved.pack_version, "count": opts.count,
     }
 
     with database(paths.db) as conn:
@@ -178,7 +181,7 @@ def run_search(
             outcome = SearchOutcome(
                 search_id=new_run_id(), run_id=run_id, workspace=ws.name, query=topic, filters=filters,
                 mode=mode, corpus=len(units), candidates=len(candidate_ids), matches=[], shown=[],
-                summary=summarize([], resolved),
+                summary=summarize([], resolved, opts.count),
             )
             others: list[Match] = []
             if opts.no_jev:
@@ -193,7 +196,7 @@ def run_search(
             attach_angles(conn, matches + outcome.closest)
             outcome.matches = matches
             outcome.shown = matches[: opts.limit]
-            outcome.summary = summarize(matches, resolved)
+            outcome.summary = summarize(matches, resolved, opts.count)
             outcome.md_path, outcome.csv_path = write_reports(paths.root / "reports", outcome)
             with transaction(conn):
                 conn.execute(
