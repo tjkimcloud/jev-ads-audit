@@ -1,0 +1,616 @@
+[
+  {
+    "inputUrl": "https://example.invalid/ads/library/?view_all_page_id=100000000000002",
+    "pageID": "100000000000002",
+    "adArchiveID": "8100000001",
+    "startDateFormatted": "2026-09-01T07:00:00.000Z",
+    "endDateFormatted": "2026-10-20T07:00:00.000Z",
+    "adArchiveId": "8100000001",
+    "collationCount": 2,
+    "collationId": "98100000001",
+    "pageId": "100000000000002",
+    "snapshot": {
+      "brandedContent": null,
+      "pageId": "100000000000002",
+      "pageIsDeleted": false,
+      "pageProfileUri": "https://example.invalid/globexleads/",
+      "rootResharedPost": null,
+      "byline": null,
+      "disclaimerLabel": null,
+      "pageName": "Globex Leads",
+      "pageProfilePictureUrl": "https://example.invalid/globex/profile.jpg",
+      "event": null,
+      "caption": "globex.example.invalid",
+      "ctaText": "Sign up",
+      "cards": [
+        {
+          "body": "Version 1: verified emails, no credit limits.",
+          "ctaType": "SIGN_UP",
+          "caption": "globex.example.invalid",
+          "linkDescription": "Start free",
+          "linkUrl": "https://example.invalid/globex/v1",
+          "title": "Headline 1",
+          "ctaText": "Sign up",
+          "videoHdUrl": null,
+          "videoPreviewImageUrl": null,
+          "videoSdUrl": null,
+          "watermarkedVideoHdUrl": "",
+          "watermarkedVideoSdUrl": "",
+          "imageCrops": [],
+          "originalImageUrl": "https://example.invalid/globex/meta-v1.jpg",
+          "resizedImageUrl": "https://example.invalid/globex/meta-v1-small.jpg",
+          "watermarkedResizedImageUrl": null
+        },
+        {
+          "body": "Version 2: verified emails, no credit limits.",
+          "ctaType": "SIGN_UP",
+          "caption": "globex.example.invalid",
+          "linkDescription": "Start free",
+          "linkUrl": "https://example.invalid/globex/v2",
+          "title": "Headline 2",
+          "ctaText": "Sign up",
+          "videoHdUrl": null,
+          "videoPreviewImageUrl": null,
+          "videoSdUrl": null,
+          "watermarkedVideoHdUrl": "",
+          "watermarkedVideoSdUrl": "",
+          "imageCrops": [],
+          "originalImageUrl": "https://example.invalid/globex/meta-v2.jpg",
+          "resizedImageUrl": "https://example.invalid/globex/meta-v2-small.jpg",
+          "watermarkedResizedImageUrl": null
+        }
+      ],
+      "body": {
+        "text": "{{product.brand}}"
+      },
+      "ctaType": "SIGN_UP",
+      "displayFormat": "DCO",
+      "linkDescription": "{{product.description}}",
+      "linkUrl": "https://example.invalid/globex/signup",
+      "images": [],
+      "pageCategories": [
+        "Software"
+      ],
+      "pageLikeCount": 1200,
+      "title": "{{product.name}}",
+      "videos": [],
+      "isReshared": false,
+      "extraLinks": [],
+      "extraTexts": [],
+      "extraImages": [],
+      "extraVideos": [],
+      "countryIsoCode": null,
+      "brazilTaxId": null,
+      "additionalInfo": null,
+      "ecCertificates": []
+    },
+    "isActive": true,
+    "hasUserReported": false,
+    "reportCount": null,
+    "menuItems": [],
+    "stateMediaRunLabel": null,
+    "pageIsDeleted": false,
+    "pageName": "Globex Leads",
+    "impressionsWithIndex": {
+      "impressionsText": null,
+      "impressionsIndex": -1
+    },
+    "gatedType": "ELIGIBLE",
+    "categories": [
+      "UNKNOWN"
+    ],
+    "isAaaEligible": false,
+    "containsDigitalCreatedMedia": false,
+    "reachEstimate": null,
+    "currency": "",
+    "spend": null,
+    "endDate": 1792479600,
+    "publisherPlatform": [
+      "FACEBOOK",
+      "INSTAGRAM"
+    ],
+    "startDate": 1788246000,
+    "containsSensitiveContent": false,
+    "totalActiveTime": null,
+    "regionalRegulationData": {
+      "finserv": {
+        "isDeemedFinserv": false,
+        "isLimitedDelivery": false
+      }
+    },
+    "hideDataStatus": "NONE",
+    "fevInfo": null,
+    "adId": null,
+    "targetedOrReachedCountries": []
+  },
+  {
+    "inputUrl": "https://example.invalid/ads/library/?view_all_page_id=100000000000002",
+    "pageID": "100000000000002",
+    "adArchiveID": "8100000002",
+    "startDateFormatted": "2026-09-01T07:00:00.000Z",
+    "endDateFormatted": "2026-10-20T07:00:00.000Z",
+    "adArchiveId": "8100000002",
+    "collationCount": 1,
+    "collationId": "98100000002",
+    "pageId": "100000000000002",
+    "snapshot": {
+      "brandedContent": null,
+      "pageId": "100000000000002",
+      "pageIsDeleted": false,
+      "pageProfileUri": "https://example.invalid/globexleads/",
+      "rootResharedPost": null,
+      "byline": null,
+      "disclaimerLabel": null,
+      "pageName": "Globex Leads",
+      "pageProfilePictureUrl": "https://example.invalid/globex/profile.jpg",
+      "event": null,
+      "caption": "globex.example.invalid",
+      "ctaText": "Sign up",
+      "cards": [],
+      "body": {
+        "text": "See how Globex finds buyers.\r\nWatch the demo."
+      },
+      "ctaType": "SIGN_UP",
+      "displayFormat": "VIDEO",
+      "linkDescription": "Start free",
+      "linkUrl": "https://example.invalid/globex/signup",
+      "images": [],
+      "pageCategories": [
+        "Software"
+      ],
+      "pageLikeCount": 1200,
+      "title": "Try Globex Leads free",
+      "videos": [
+        {
+          "videoHdUrl": "https://example.invalid/globex/meta-video-hd.mp4",
+          "videoPreviewImageUrl": "https://example.invalid/globex/meta-video-preview.jpg",
+          "videoSdUrl": "https://example.invalid/globex/meta-video-sd.mp4",
+          "watermarkedVideoHdUrl": null,
+          "watermarkedVideoSdUrl": null
+        }
+      ],
+      "isReshared": false,
+      "extraLinks": [],
+      "extraTexts": [],
+      "extraImages": [],
+      "extraVideos": [],
+      "countryIsoCode": null,
+      "brazilTaxId": null,
+      "additionalInfo": null,
+      "ecCertificates": []
+    },
+    "isActive": true,
+    "hasUserReported": false,
+    "reportCount": null,
+    "menuItems": [],
+    "stateMediaRunLabel": null,
+    "pageIsDeleted": false,
+    "pageName": "Globex Leads",
+    "impressionsWithIndex": {
+      "impressionsText": null,
+      "impressionsIndex": -1
+    },
+    "gatedType": "ELIGIBLE",
+    "categories": [
+      "UNKNOWN"
+    ],
+    "isAaaEligible": false,
+    "containsDigitalCreatedMedia": false,
+    "reachEstimate": null,
+    "currency": "",
+    "spend": null,
+    "endDate": 1792479600,
+    "publisherPlatform": [
+      "FACEBOOK",
+      "INSTAGRAM",
+      "THREADS"
+    ],
+    "startDate": 1788246000,
+    "containsSensitiveContent": false,
+    "totalActiveTime": null,
+    "regionalRegulationData": {
+      "finserv": {
+        "isDeemedFinserv": false,
+        "isLimitedDelivery": false
+      }
+    },
+    "hideDataStatus": "NONE",
+    "fevInfo": null,
+    "adId": null,
+    "targetedOrReachedCountries": []
+  },
+  {
+    "inputUrl": "https://example.invalid/ads/library/?view_all_page_id=100000000000002",
+    "pageID": "100000000000002",
+    "adArchiveID": "8100000003",
+    "startDateFormatted": "2026-09-01T07:00:00.000Z",
+    "endDateFormatted": "2026-10-20T07:00:00.000Z",
+    "adArchiveId": "8100000003",
+    "collationCount": 1,
+    "collationId": "98100000003",
+    "pageId": "100000000000002",
+    "snapshot": {
+      "brandedContent": {
+        "pageName": "Creator Example"
+      },
+      "pageId": "100000000000002",
+      "pageIsDeleted": false,
+      "pageProfileUri": "https://example.invalid/globexleads/",
+      "rootResharedPost": null,
+      "byline": null,
+      "disclaimerLabel": null,
+      "pageName": "Globex Leads",
+      "pageProfilePictureUrl": "https://example.invalid/globex/profile.jpg",
+      "event": null,
+      "caption": "globex.example.invalid",
+      "ctaText": "Sign up",
+      "cards": [],
+      "body": {
+        "text": "Contact data without credit limits."
+      },
+      "ctaType": "SIGN_UP",
+      "displayFormat": "IMAGE",
+      "linkDescription": "Start free",
+      "linkUrl": "https://example.invalid/globex/signup",
+      "images": [
+        {
+          "originalImageUrl": "https://example.invalid/globex/meta-image.jpg",
+          "resizedImageUrl": "https://example.invalid/globex/meta-image-small.jpg",
+          "watermarkedResizedImageUrl": null,
+          "imageCrops": []
+        }
+      ],
+      "pageCategories": [
+        "Software"
+      ],
+      "pageLikeCount": 1200,
+      "title": "Try Globex Leads free",
+      "videos": [],
+      "isReshared": false,
+      "extraLinks": [],
+      "extraTexts": [],
+      "extraImages": [],
+      "extraVideos": [],
+      "countryIsoCode": null,
+      "brazilTaxId": null,
+      "additionalInfo": null,
+      "ecCertificates": []
+    },
+    "isActive": false,
+    "hasUserReported": false,
+    "reportCount": null,
+    "menuItems": [],
+    "stateMediaRunLabel": null,
+    "pageIsDeleted": false,
+    "pageName": "Globex Leads",
+    "impressionsWithIndex": {
+      "impressionsText": null,
+      "impressionsIndex": -1
+    },
+    "gatedType": "ELIGIBLE",
+    "categories": [
+      "UNKNOWN"
+    ],
+    "isAaaEligible": false,
+    "containsDigitalCreatedMedia": false,
+    "reachEstimate": null,
+    "currency": "",
+    "spend": null,
+    "endDate": 1792479600,
+    "publisherPlatform": [
+      "FACEBOOK",
+      "INSTAGRAM"
+    ],
+    "startDate": 1788246000,
+    "containsSensitiveContent": false,
+    "totalActiveTime": null,
+    "regionalRegulationData": {
+      "finserv": {
+        "isDeemedFinserv": false,
+        "isLimitedDelivery": false
+      }
+    },
+    "hideDataStatus": "NONE",
+    "fevInfo": null,
+    "adId": null,
+    "targetedOrReachedCountries": []
+  },
+  {
+    "inputUrl": "https://example.invalid/ads/library/?view_all_page_id=100000000000002",
+    "pageID": "100000000000002",
+    "adArchiveID": "8100000004",
+    "startDateFormatted": "2026-09-01T07:00:00.000Z",
+    "endDateFormatted": "2026-10-20T07:00:00.000Z",
+    "adArchiveId": "8100000004",
+    "collationCount": 1,
+    "collationId": "98100000004",
+    "pageId": "100000000000002",
+    "snapshot": {
+      "brandedContent": null,
+      "pageId": "100000000000002",
+      "pageIsDeleted": false,
+      "pageProfileUri": "https://example.invalid/globexleads/",
+      "rootResharedPost": null,
+      "byline": null,
+      "disclaimerLabel": null,
+      "pageName": "Globex Leads",
+      "pageProfilePictureUrl": "https://example.invalid/globex/profile.jpg",
+      "event": null,
+      "caption": "globex.example.invalid",
+      "ctaText": "Sign up",
+      "cards": [
+        {
+          "body": null,
+          "ctaType": "SIGN_UP",
+          "caption": "globex.example.invalid",
+          "linkDescription": "Start free",
+          "linkUrl": "https://example.invalid/globex/find",
+          "title": "Find buyers",
+          "ctaText": "Sign up",
+          "videoHdUrl": null,
+          "videoPreviewImageUrl": null,
+          "videoSdUrl": null,
+          "watermarkedVideoHdUrl": "",
+          "watermarkedVideoSdUrl": "",
+          "imageCrops": [],
+          "originalImageUrl": "https://example.invalid/globex/meta-v1.jpg",
+          "resizedImageUrl": "https://example.invalid/globex/meta-v1-small.jpg",
+          "watermarkedResizedImageUrl": null
+        },
+        {
+          "body": null,
+          "ctaType": "SIGN_UP",
+          "caption": "globex.example.invalid",
+          "linkDescription": "Start free",
+          "linkUrl": "https://example.invalid/globex/verify",
+          "title": "Verify emails",
+          "ctaText": "Sign up",
+          "videoHdUrl": null,
+          "videoPreviewImageUrl": null,
+          "videoSdUrl": null,
+          "watermarkedVideoHdUrl": "",
+          "watermarkedVideoSdUrl": "",
+          "imageCrops": [],
+          "originalImageUrl": "https://example.invalid/globex/meta-v2.jpg",
+          "resizedImageUrl": "https://example.invalid/globex/meta-v2-small.jpg",
+          "watermarkedResizedImageUrl": null
+        }
+      ],
+      "body": {
+        "text": "Contact data without credit limits."
+      },
+      "ctaType": "SIGN_UP",
+      "displayFormat": "CAROUSEL",
+      "linkDescription": "Start free",
+      "linkUrl": "https://example.invalid/globex/signup",
+      "images": [],
+      "pageCategories": [
+        "Software"
+      ],
+      "pageLikeCount": 1200,
+      "title": "Try Globex Leads free",
+      "videos": [],
+      "isReshared": false,
+      "extraLinks": [],
+      "extraTexts": [],
+      "extraImages": [],
+      "extraVideos": [],
+      "countryIsoCode": null,
+      "brazilTaxId": null,
+      "additionalInfo": null,
+      "ecCertificates": []
+    },
+    "isActive": true,
+    "hasUserReported": false,
+    "reportCount": null,
+    "menuItems": [],
+    "stateMediaRunLabel": null,
+    "pageIsDeleted": false,
+    "pageName": "Globex Leads",
+    "impressionsWithIndex": {
+      "impressionsText": null,
+      "impressionsIndex": -1
+    },
+    "gatedType": "ELIGIBLE",
+    "categories": [
+      "UNKNOWN"
+    ],
+    "isAaaEligible": false,
+    "containsDigitalCreatedMedia": false,
+    "reachEstimate": null,
+    "currency": "",
+    "spend": null,
+    "endDate": 1792479600,
+    "publisherPlatform": [
+      "FACEBOOK",
+      "INSTAGRAM"
+    ],
+    "startDate": 1788246000,
+    "containsSensitiveContent": false,
+    "totalActiveTime": null,
+    "regionalRegulationData": {
+      "finserv": {
+        "isDeemedFinserv": false,
+        "isLimitedDelivery": false
+      }
+    },
+    "hideDataStatus": "NONE",
+    "fevInfo": null,
+    "adId": null,
+    "targetedOrReachedCountries": []
+  },
+  {
+    "inputUrl": "https://example.invalid/ads/library/?view_all_page_id=100000000000002",
+    "pageID": "555",
+    "adArchiveID": "8100000005",
+    "startDateFormatted": "2026-09-01T07:00:00.000Z",
+    "endDateFormatted": "2026-10-20T07:00:00.000Z",
+    "adArchiveId": "8100000005",
+    "collationCount": 1,
+    "collationId": "98100000005",
+    "pageId": "555",
+    "snapshot": {
+      "brandedContent": null,
+      "pageId": "555",
+      "pageIsDeleted": false,
+      "pageProfileUri": "https://example.invalid/globexleads/",
+      "rootResharedPost": null,
+      "byline": null,
+      "disclaimerLabel": null,
+      "pageName": "Hooli Data",
+      "pageProfilePictureUrl": "https://example.invalid/globex/profile.jpg",
+      "event": null,
+      "caption": "globex.example.invalid",
+      "ctaText": "Sign up",
+      "cards": [],
+      "body": {
+        "text": "Contact data without credit limits."
+      },
+      "ctaType": "SIGN_UP",
+      "displayFormat": "IMAGE",
+      "linkDescription": "Start free",
+      "linkUrl": "https://example.invalid/globex/signup",
+      "images": [],
+      "pageCategories": [
+        "Software"
+      ],
+      "pageLikeCount": 1200,
+      "title": "Try Globex Leads free",
+      "videos": [],
+      "isReshared": false,
+      "extraLinks": [],
+      "extraTexts": [],
+      "extraImages": [],
+      "extraVideos": [],
+      "countryIsoCode": null,
+      "brazilTaxId": null,
+      "additionalInfo": null,
+      "ecCertificates": []
+    },
+    "isActive": true,
+    "hasUserReported": false,
+    "reportCount": null,
+    "menuItems": [],
+    "stateMediaRunLabel": null,
+    "pageIsDeleted": false,
+    "pageName": "Globex Leads",
+    "impressionsWithIndex": {
+      "impressionsText": null,
+      "impressionsIndex": -1
+    },
+    "gatedType": "ELIGIBLE",
+    "categories": [
+      "UNKNOWN"
+    ],
+    "isAaaEligible": false,
+    "containsDigitalCreatedMedia": false,
+    "reachEstimate": null,
+    "currency": "",
+    "spend": null,
+    "endDate": 1792479600,
+    "publisherPlatform": [
+      "FACEBOOK",
+      "INSTAGRAM"
+    ],
+    "startDate": 1788246000,
+    "containsSensitiveContent": false,
+    "totalActiveTime": null,
+    "regionalRegulationData": {
+      "finserv": {
+        "isDeemedFinserv": false,
+        "isLimitedDelivery": false
+      }
+    },
+    "hideDataStatus": "NONE",
+    "fevInfo": null,
+    "adId": null,
+    "targetedOrReachedCountries": []
+  },
+  {
+    "inputUrl": "https://example.invalid/ads/library/?view_all_page_id=100000000000002",
+    "pageID": "100000000000002",
+    "adArchiveID": null,
+    "startDateFormatted": "2026-09-01T07:00:00.000Z",
+    "endDateFormatted": "2026-10-20T07:00:00.000Z",
+    "adArchiveId": null,
+    "collationCount": 1,
+    "collationId": "9None",
+    "pageId": "100000000000002",
+    "snapshot": {
+      "brandedContent": null,
+      "pageId": "100000000000002",
+      "pageIsDeleted": false,
+      "pageProfileUri": "https://example.invalid/globexleads/",
+      "rootResharedPost": null,
+      "byline": null,
+      "disclaimerLabel": null,
+      "pageName": "Globex Leads",
+      "pageProfilePictureUrl": "https://example.invalid/globex/profile.jpg",
+      "event": null,
+      "caption": "globex.example.invalid",
+      "ctaText": "Sign up",
+      "cards": [],
+      "body": {
+        "text": "Contact data without credit limits."
+      },
+      "ctaType": "SIGN_UP",
+      "displayFormat": "IMAGE",
+      "linkDescription": "Start free",
+      "linkUrl": "https://example.invalid/globex/signup",
+      "images": [],
+      "pageCategories": [
+        "Software"
+      ],
+      "pageLikeCount": 1200,
+      "title": "Try Globex Leads free",
+      "videos": [],
+      "isReshared": false,
+      "extraLinks": [],
+      "extraTexts": [],
+      "extraImages": [],
+      "extraVideos": [],
+      "countryIsoCode": null,
+      "brazilTaxId": null,
+      "additionalInfo": null,
+      "ecCertificates": []
+    },
+    "isActive": true,
+    "hasUserReported": false,
+    "reportCount": null,
+    "menuItems": [],
+    "stateMediaRunLabel": null,
+    "pageIsDeleted": false,
+    "pageName": "Globex Leads",
+    "impressionsWithIndex": {
+      "impressionsText": null,
+      "impressionsIndex": -1
+    },
+    "gatedType": "ELIGIBLE",
+    "categories": [
+      "UNKNOWN"
+    ],
+    "isAaaEligible": false,
+    "containsDigitalCreatedMedia": false,
+    "reachEstimate": null,
+    "currency": "",
+    "spend": null,
+    "endDate": 1792479600,
+    "publisherPlatform": [
+      "FACEBOOK",
+      "INSTAGRAM"
+    ],
+    "startDate": 1788246000,
+    "containsSensitiveContent": false,
+    "totalActiveTime": null,
+    "regionalRegulationData": {
+      "finserv": {
+        "isDeemedFinserv": false,
+        "isLimitedDelivery": false
+      }
+    },
+    "hideDataStatus": "NONE",
+    "fevInfo": null,
+    "adId": null,
+    "targetedOrReachedCountries": []
+  }
+]

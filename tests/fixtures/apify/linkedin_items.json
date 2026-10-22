@@ -1,0 +1,187 @@
+[
+  {
+    "adId": "7100000001",
+    "adLibraryUrl": "https://example.invalid/ad-library/detail/7100000001",
+    "advertiserName": "Globex Leads",
+    "advertiserBio": "Promoted",
+    "advertiserUrl": "https://example.invalid/company/100200300",
+    "advertiserLogo": "https://example.invalid/globex/logo.png",
+    "isPromoted": true,
+    "adStatus": "ACTIVE",
+    "format": "VIDEO",
+    "headline": "Stop dialing dead numbers.",
+    "body": "Globex Leads re-checks every direct dial weekly.\r\nYour reps talk to buyers, not voicemail.",
+    "ctas": [
+      "Learn more"
+    ],
+    "clickUrl": "https://example.invalid/globex/dialer?utm_source=linkedin",
+    "imageUrl": "https://example.invalid/globex/video-cover.jpg",
+    "videoUrl": "https://example.invalid/globex/video.mp4",
+    "videoPosterUrl": "https://example.invalid/globex/video-poster.jpg",
+    "paidBy": "Globex Leads, Inc.",
+    "availabilityRaw": "Ran from Jul 1, 2026 to Jul 25, 2026",
+    "firstShownAt": "2026-07-01",
+    "lastShownAt": "2026-07-25",
+    "daysRunning": 25,
+    "totalImpressionsRaw": "5k-10k",
+    "totalImpressionsMin": 5000,
+    "totalImpressionsMax": 10000,
+    "impressionsByCountry": [
+      {
+        "country": "Germany",
+        "percentage": 100
+      }
+    ],
+    "targeting": [
+      {
+        "category": "Language",
+        "included": [
+          "Targeting includes English"
+        ],
+        "excluded": []
+      }
+    ],
+    "b2bIntentScore": 60,
+    "b2bIntentSignals": [
+      "Job/seniority targeting"
+    ],
+    "scrapedAt": "2026-07-25T19:48:25.821Z"
+  },
+  {
+    "adId": "7100000002",
+    "adLibraryUrl": "https://example.invalid/ad-library/detail/7100000002",
+    "advertiserName": "Globex Leads",
+    "advertiserUrl": "https://example.invalid/company/100200300",
+    "adStatus": "ENDED",
+    "format": "SINGLE_IMAGE",
+    "headline": "Credit-free contact data",
+    "body": "No per-record credits. Ever.",
+    "ctas": [
+      "Sign up"
+    ],
+    "clickUrl": "https://example.invalid/globex/pricing",
+    "imageUrl": "https://example.invalid/globex/image-1.jpg",
+    "imageUrls": [
+      "https://example.invalid/globex/image-1.jpg"
+    ],
+    "paidBy": "Globex Leads, Inc.",
+    "firstShownAt": "2026-05-02",
+    "lastShownAt": "2026-06-30",
+    "scrapedAt": "2026-07-25T19:48:25.821Z"
+  },
+  {
+    "adId": "7100000003",
+    "adLibraryUrl": "https://example.invalid/ad-library/detail/7100000003",
+    "advertiserName": "Globex Leads",
+    "advertiserUrl": "https://example.invalid/company/100200300",
+    "adStatus": "ACTIVE",
+    "format": "CAROUSEL",
+    "headline": null,
+    "body": "Three ways to find in-market buyers.",
+    "ctas": [],
+    "clickUrl": "https://example.invalid/globex/intent",
+    "imageUrls": [
+      "https://example.invalid/globex/card-1.jpg",
+      "https://example.invalid/globex/card-2.jpg",
+      "https://example.invalid/globex/card-3.jpg"
+    ],
+    "firstShownAt": "2026-07-10",
+    "lastShownAt": "2026-07-25"
+  },
+  {
+    "adId": "7100000004",
+    "adLibraryUrl": "https://example.invalid/ad-library/detail/7100000004",
+    "advertiserName": "Globex Leads",
+    "advertiserUrl": "https://example.invalid/company/100200300",
+    "adStatus": "ACTIVE",
+    "format": "DOCUMENT",
+    "headline": "The 2026 Prospecting Benchmark",
+    "body": "Download the benchmark.",
+    "ctas": [
+      "Download"
+    ],
+    "imageUrl": "https://example.invalid/globex/doc-cover.jpg",
+    "documentUrl": "https://example.invalid/globex/benchmark.pdf",
+    "firstShownAt": "2026-07-12",
+    "lastShownAt": "2026-07-25"
+  },
+  {
+    "adId": "7100000005",
+    "adLibraryUrl": "https://example.invalid/ad-library/detail/7100000005",
+    "advertiserName": "Pat Example",
+    "advertiserUrl": "https://example.invalid/in/pat-example",
+    "adStatus": "ACTIVE",
+    "format": "SINGLE_IMAGE",
+    "body": "I asked 40 sales leaders what slows their reps down.",
+    "imageUrl": "https://example.invalid/globex/tl.jpg",
+    "paidBy": "Globex Leads, Inc.",
+    "firstShownAt": "2026-07-20",
+    "lastShownAt": "2026-07-25"
+  },
+  {
+    "adId": "7100000006",
+    "adLibraryUrl": "https://example.invalid/ad-library/detail/7100000002",
+    "advertiserName": "Hooli Data",
+    "advertiserUrl": "https://example.invalid/company/999999",
+    "adStatus": "ENDED",
+    "format": "SINGLE_IMAGE",
+    "headline": "Credit-free contact data",
+    "body": "No per-record credits. Ever.",
+    "ctas": [
+      "Sign up"
+    ],
+    "clickUrl": "https://example.invalid/globex/pricing",
+    "imageUrl": "https://example.invalid/globex/image-1.jpg",
+    "imageUrls": [
+      "https://example.invalid/globex/image-1.jpg"
+    ],
+    "paidBy": "Globex Leads, Inc.",
+    "firstShownAt": "2026-05-02",
+    "lastShownAt": "2026-06-30",
+    "scrapedAt": "2026-07-25T19:48:25.821Z"
+  },
+  {
+    "adId": null,
+    "adLibraryUrl": "https://example.invalid/ad-library/detail/7100000002",
+    "advertiserName": "Globex Leads",
+    "advertiserUrl": "https://example.invalid/company/100200300",
+    "adStatus": "ENDED",
+    "format": "SINGLE_IMAGE",
+    "headline": "Credit-free contact data",
+    "body": "No per-record credits. Ever.",
+    "ctas": [
+      "Sign up"
+    ],
+    "clickUrl": "https://example.invalid/globex/pricing",
+    "imageUrl": "https://example.invalid/globex/image-1.jpg",
+    "imageUrls": [
+      "https://example.invalid/globex/image-1.jpg"
+    ],
+    "paidBy": "Globex Leads, Inc.",
+    "firstShownAt": "2026-05-02",
+    "lastShownAt": "2026-06-30",
+    "scrapedAt": "2026-07-25T19:48:25.821Z"
+  },
+  {
+    "adId": "7100000008",
+    "adLibraryUrl": "https://example.invalid/ad-library/detail/7100000002",
+    "advertiserName": "Globex Leads",
+    "advertiserUrl": "https://example.invalid/company/100200300",
+    "adStatus": "ENDED",
+    "format": "HOLOGRAM",
+    "headline": "Credit-free contact data",
+    "body": "No per-record credits. Ever.",
+    "ctas": [
+      "Sign up"
+    ],
+    "clickUrl": "https://example.invalid/globex/pricing",
+    "imageUrl": "https://example.invalid/globex/image-1.jpg",
+    "imageUrls": [
+      "https://example.invalid/globex/image-1.jpg"
+    ],
+    "paidBy": "Globex Leads, Inc.",
+    "firstShownAt": "2026-05-02",
+    "lastShownAt": "2026-06-30",
+    "scrapedAt": "2026-07-25T19:48:25.821Z"
+  }
+]

@@ -42,8 +42,8 @@ class MapError(ValueError):
     """An item that can't become a RawAd. The message names fields, never their values."""
 
 
-class UnsupportedRegion(ValueError):
-    """The actor can't be asked for this region (e.g. a bare "EU" where it needs a country)."""
+class Unsupported(ValueError):
+    """The actor can't be asked for this ID or region (e.g. a bare "EU" where it needs a country)."""
 
 
 class ApifyMapper(Protocol):
@@ -74,10 +74,6 @@ def countries_for(region: str | None, regions: list[str]) -> tuple[str | None, .
             if code not in out:
                 out.append(code)
     return tuple(out) or (EU_UNIT,)
-
-
-def _date_of(value: date | None) -> date | None:
-    return value
 
 
 def lookback_cutoff(months: int | None, today: date) -> date | None:
@@ -122,7 +118,7 @@ class ApifyCollector:
                     break
                 try:
                     run_input = self.mapper.build_input(pid, country, sampling, remaining)
-                except UnsupportedRegion as e:
+                except Unsupported as e:
                     self.notes.append(f"{pid.id} {country}: {e}")
                     continue
                 items = self._run(run_input, remaining, guard)
