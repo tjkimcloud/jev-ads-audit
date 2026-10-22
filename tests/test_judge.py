@@ -66,7 +66,7 @@ def _payloads(i: int) -> dict:
     }
 
 
-SKIPPED = {"visual": "no_vision_description", "page": "no_landing_page_fetched", "match": "no_landing_page_fetched"}
+SKIPPED = {"visual": "no_prepared_image", "page": "no_landing_page_fetched", "match": "no_landing_page_fetched"}
 
 
 SEEN_AT = "2026-10-01T00:00:00+00:00"
@@ -443,7 +443,7 @@ def test_facts_select_questions_but_are_never_sent(env, resolved):
     conn.execute(
         "UPDATE elements SET payload = ?, payload_sha256 = ?, skipped_reason = NULL, facts = ? "
         "WHERE unit_id = ? AND element = 'visual'",
-        (json.dumps(visual), _sha(visual), json.dumps({"is_video": True}), unit),
+        (json.dumps(visual), _sha(visual), json.dumps({"video_frames": True}), unit),
     )
     fake = FakeJev()
     with patch(POST, side_effect=fake):

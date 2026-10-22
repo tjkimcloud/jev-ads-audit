@@ -146,3 +146,49 @@ def check_asset_keys(assets: dict[str, ImageAsset], referenced_text: str) -> Non
             raise JevValidationError(f"asset {key!r} is not referenced in the state, instructions or criteria")
     if total > MAX_TOTAL_KEY_BYTES:
         raise JevValidationError(f"asset keys total {total} bytes; the limit is {MAX_TOTAL_KEY_BYTES}")
+
+
+# --- image references in element payloads --------------------------------------------------------
+# An element payload points at a prepared image as "img-<sha256 of the prepared JPEG>"; the media
+# stage stores that file at <workspace>/media/<sha[:2]>/<sha>.jpg. Content-addressed, so a changed
+# image is a changed payload (and gets re-judged), and the same image is cached once.
+
+import re as _re
+
+IMAGE_REF_PREFIX = "img-"
+_IMAGE_REF = _re.compile(r"img-([0-9a-f]{64})")
+
+
+def image_ref(sha256: str) -> str:
+    if not _re.fullmatch(r"[0-9a-f]{64}", sha256 or ""):
+        raise ValueError("image_ref needs a lowercase hex sha256")
+    return IMAGE_REF_PREFIX + sha256
+
+
+def image_refs(state) -> list[str]:
+    """Every image reference used as a whole string value anywhere in the state, in order, unique."""
+    found: list[str] = []
+
+    def walk(node):
+        if isinstance(node, str):
+            if _IMAGE_REF.fullmatch(node) and node not in found:
+                found.append(node)
+        elif isinstance(node, dict):
+            for value in node.values():
+                walk(value)
+        elif isinstance(node, (list, tuple)):
+            for value in node:
+                walk(value)
+
+    walk(state)
+    return found
+
+
+def prepared_image_file(ws_root: Path, ref: str) -> Path:
+    sha = ref[len(IMAGE_REF_PREFIX):]
+    return Path(ws_root) / "media" / sha[:2] / f"{sha}.jpg"
+
+
+def load_assets(ws_root: Path, state) -> dict[str, ImageAsset]:
+    """The ImageAssets a state references, loaded from the workspace's prepared media."""
+    return {ref: ImageAsset.from_path(prepared_image_file(ws_root, ref)) for ref in image_refs(state)}

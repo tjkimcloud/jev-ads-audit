@@ -67,10 +67,12 @@ from adsaudit.judge.client import (
     JevFatalError,
     JevResult,
     JevTransientError,
+    JevValidationError,
     cached_call,
     call_jev,
     resolve_provider,
 )
+from adsaudit.judge.images import image_refs, load_assets
 from adsaudit.ops.failures import record_failure
 from adsaudit.ops.manifest import finish_run, utc_now
 from adsaudit.ops.prices import PRICES, PROVIDER_PRICES
@@ -331,7 +333,7 @@ def _dry_run_tokens(items: list[_Item]) -> int:
             if req.needs_hook_choice:
                 longest = max(req.candidates, key=lambda k: len(req.candidates[k]))
                 req = req.with_hook_choice(longest)
-            total += estimate_tokens(req.state, req.jev_questions())
+            total += estimate_tokens(req.state, req.jev_questions(), len(image_refs(req.state)))
     return total
 
 
@@ -413,6 +415,8 @@ class _Run:
         self.concurrency = concurrency
         self.guard = SpendGuard(conn, run_id, ws, mode)
         self.cache = DiskCache(WorkspacePaths(ws_root).cache, CACHE_NAMESPACE)
+        self.ws_root = Path(ws_root)
+        self._asset_memo: dict[str, dict] = {}
         self.limiter = TokenBucket(RATE_PER_SECOND)
         self.stop = threading.Event()
         self.queue: deque[JevRequest] = deque()
@@ -424,9 +428,29 @@ class _Run:
 
     # --- cache (calling thread) -----------------------------------------------------------------
 
+    def _assets(self, req: JevRequest) -> dict:
+        """The prepared images a request references (memoised). Raises JevValidationError."""
+        refs = image_refs(req.state)
+        if not refs:
+            return {}
+        key = "|".join(refs)
+        if key not in self._asset_memo:
+            try:
+                self._asset_memo[key] = load_assets(self.ws_root, req.state)
+            except JevValidationError as exc:
+                raise JevValidationError(f"prepared image unusable ({exc}); rerun the media stage") from None
+        return self._asset_memo[key]
+
     def _cache_key(self, req: JevRequest) -> str | None:
         # The same key cached_call uses, so lookups and writes always agree.
         try:
+            assets = self._assets(req)
+        except JevValidationError:
+            return None
+        try:
+            if assets:
+                return cache_key("jev", jev_client.CACHE_SCHEMA, self.model, req.state, req.jev_questions(),
+                                 jev_client._asset_fingerprint(assets))
             return cache_key("jev", jev_client.CACHE_SCHEMA, self.model, req.state, req.jev_questions())
         except ValueError:
             return None  # not plain JSON: the call itself will fail validation
@@ -454,6 +478,9 @@ class _Run:
             raise _Stopped
         questions = req.jev_questions()
         kwargs = {"provider": self.provider, "max_retries": JEV_MAX_RETRIES, "sleep": self._backoff}
+        assets = self._assets(req)
+        if assets:
+            kwargs["assets"] = assets
         if not bypass:
             return cached_call(self.cache, req.state, questions, **kwargs)
         result = call_jev(req.state, questions, **kwargs)
@@ -513,7 +540,14 @@ class _Run:
                     continue
             if len(self.in_flight) >= self.concurrency:
                 return
-            usd = reservation_tokens(req.state, req.jev_questions()) * self.price
+            try:
+                n_images = len(self._assets(req))
+            except JevValidationError as exc:
+                self.queue.popleft()
+                self.report.failed += 1
+                record_failure(self.conn, self.run_id, STAGE, str(exc), "skipped", record=_record(req))
+                continue
+            usd = reservation_tokens(req.state, req.jev_questions(), n_images) * self.price
             try:
                 cost_id = self.guard.reserve(self.bucket, usd, STAGE)
             except BudgetExceeded as exc:

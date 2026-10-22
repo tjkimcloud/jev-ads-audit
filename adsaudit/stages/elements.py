@@ -79,7 +79,7 @@ _CURRENT_VARIANTS = """
 
 _CURRENT_ASSETS = """
     SELECT kind, position, width, height, aspect_ratio, duration_s, transcript, ocr_text,
-           card_headline, card_destination_url
+           card_headline, card_destination_url, sha256, path
     FROM current_assets
     WHERE variant_id = ?
     ORDER BY position, asset_id
