@@ -8,6 +8,14 @@ What it reads:
   - Current judgments only (review.answers.judgments_sql: state_sha256 equals the element's
     payload_sha256, newest per question). Where a reviewer confirmed or corrected a judgment, the
     latest such review wins: a correction replaces Jev's answer, and both are marked reviewed.
+  - Counting (--count): by default each concept (adsaudit.stages.concepts: the same creative
+    repeated under several library records) counts once in the profiles, the market map and the
+    saved-search brand counts, through its representative variant's current judgments.
+    `--count variants` counts every current variant. A variant with no concept row (the concepts
+    stage hasn't run since it appeared) is a concept of its own; meta.concepts_missing says how
+    many. The gallery always shows every variant.
+  - Thought Leader share: the share of a brand's counted units whose ad is a Thought Leader ad
+    (ads.is_thought_leader).
   - Angles reuse the search report's rule (search.report.expressed): an ad expresses its primary
     pain/promise choice plus every option whose pains_present.* / promises_present.* noul is
     above 0.5.
@@ -46,8 +54,11 @@ from adsaudit.paths import WorkspacePaths
 from adsaudit.review.answers import judgments_sql
 from adsaudit.review.server import safe_http_url
 from adsaudit.search.report import ANGLE_KINDS, PRESENT_THRESHOLD, angle_options, expressed, hook_text
+from adsaudit.stages.concepts import ConceptRef, concept_map
 
 DEFAULT_MAX_IMAGES = 400
+COUNT_MODES = ("concepts", "variants")
+UNIT_LABELS = {"concepts": "concepts", "variants": "ads"}
 SMALL_SAMPLE = 30  # fewer ads than this for any brand: "directional, not conclusive"
 MAX_IMAGE_BYTES = 2 * 1024 * 1024
 EXAMPLES_PER_BRAND = 4
@@ -114,10 +125,6 @@ def current_labels(conn: sqlite3.Connection) -> tuple[dict[str, dict], int, int]
     return out, total, reviewed
 
 
-def _norm(text: str | None) -> str:
-    return _SPACE.sub(" ", text or "").strip().casefold()
-
-
 def _thumbs(conn: sqlite3.Connection) -> dict[str, tuple[str, str]]:
     """unit_id -> (sha256, thumb_path) of its first current non-logo asset with a thumbnail."""
     out: dict[str, tuple[str, str]] = {}
@@ -147,7 +154,9 @@ def data_uri(ws_root: Path, thumb_path: str) -> str | None:
     return f"data:{mime};base64," + base64.b64encode(raw).decode("ascii")
 
 
-def load_units(conn: sqlite3.Connection, labels: dict[str, dict]) -> list[dict]:
+def load_units(conn: sqlite3.Connection, labels: dict[str, dict],
+               concepts: dict[str, ConceptRef] | None = None) -> list[dict]:
+    concepts = concepts or {}
     hooks = {
         r["unit_id"]: hook_text(r["payload"])
         for r in conn.execute("SELECT unit_id, payload FROM elements WHERE element = 'hook' AND payload IS NOT NULL")
@@ -156,7 +165,7 @@ def load_units(conn: sqlite3.Connection, labels: dict[str, dict]) -> list[dict]:
     units = []
     for r in conn.execute(
         "SELECT v.variant_id, v.record_id, v.headline, v.body, v.description, v.cta_text, a.brand, "
-        "a.is_subject_brand, a.platform, a.format, a.library_url, a.first_seen, a.last_seen "
+        "a.is_subject_brand, a.platform, a.format, a.library_url, a.first_seen, a.last_seen, a.is_thought_leader "
         "FROM current_variants v JOIN ads a ON a.record_id = v.record_id "
         "ORDER BY a.is_subject_brand DESC, a.brand, a.record_id, v.version_index"
     ):
@@ -165,6 +174,7 @@ def load_units(conn: sqlite3.Connection, labels: dict[str, dict]) -> list[dict]:
         hook = hooks.get(uid) or next(
             (t.strip() for t in (r["headline"], r["body"]) if isinstance(t, str) and t.strip()), ""
         )
+        ref = concepts.get(uid)
         units.append({
             "id": uid, "record": r["record_id"], "brand": r["brand"], "subject": bool(r["is_subject_brand"]),
             "platform": r["platform"], "format": r["format"], "headline": r["headline"], "body": r["body"],
@@ -172,6 +182,9 @@ def load_units(conn: sqlite3.Connection, labels: dict[str, dict]) -> list[dict]:
             "link": safe_http_url(r["library_url"]), "first_seen": r["first_seen"], "last_seen": r["last_seen"],
             "img": thumbs[uid][0] if uid in thumbs else None,
             "labels": dict(lab["labels"]), "reviewed": sorted(lab["reviewed"]),
+            "tl": bool(r["is_thought_leader"]),
+            "concept": ref.concept_id if ref else uid, "concept_size": ref.size if ref else 1,
+            "rep": ref is None or ref.representative == uid,
             "_thumb_path": thumbs[uid][1] if uid in thumbs else None,
         })
     return units
@@ -256,7 +269,13 @@ def _examples(units: list[dict], images: dict[str, str]) -> list[str]:
     return out
 
 
-def _brand_profile(name: str, subject: bool, units: list[dict], images: dict[str, str]) -> dict:
+def counted_units(units: list[dict], count: str) -> list[dict]:
+    """The units that count: every one, or one per concept (its representative)."""
+    return list(units) if count == "variants" else [u for u in units if u["rep"]]
+
+
+def _brand_profile(name: str, subject: bool, all_units: list[dict], images: dict[str, str], count: str) -> dict:
+    units = counted_units(all_units, count)
     judged = [u for u in units if u["labels"]]
     dist = {}
     for qid in CHOICE_QUESTIONS:
@@ -273,9 +292,11 @@ def _brand_profile(name: str, subject: bool, units: list[dict], images: dict[str
                 counts.update(o for o, v in p.items() if v > PRESENT_THRESHOLD)
         present[kind] = {"n": n, "counts": sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))}
     return {
-        "name": name, "is_subject": subject, "ads": len({u["record"] for u in units}), "units": len(units),
+        "name": name, "is_subject": subject, "ads": len({u["record"] for u in all_units}), "units": len(all_units),
+        "concepts": len({u["concept"] for u in all_units}), "counted": len(units),
         "judged": len(judged), "dist": dist, "rates": {q: _rate(units, q) for q in RATE_QUESTIONS},
         "present": present, "examples": _examples(units, images),
+        "tl": {"n": len(units), "yes": sum(1 for u in units if u["tl"])},
     }
 
 
@@ -299,7 +320,7 @@ def _short(text: str, limit: int = 140) -> str:
     return text if len(text) <= limit else text[: limit - 1].rstrip() + "\u2026"
 
 
-def _searches(conn: sqlite3.Connection, units_by_id: dict[str, dict]) -> list[dict]:
+def _searches(conn: sqlite3.Connection, units_by_id: dict[str, dict], count: str = "concepts") -> list[dict]:
     hooks = {
         r["unit_id"]: hook_text(r["payload"])
         for r in conn.execute("SELECT unit_id, payload FROM elements WHERE element = 'hook' AND payload IS NOT NULL")
@@ -312,7 +333,12 @@ def _searches(conn: sqlite3.Connection, units_by_id: dict[str, dict]) -> list[di
             "WHERE r.search_id = ? AND r.matched = 1 ORDER BY r.rank",
             (s["search_id"],),
         ).fetchall()
-        by_brand = Counter(r["brand"] or "(unknown)" for r in results)
+        if count == "variants":
+            by_brand = Counter(r["brand"] or "(unknown)" for r in results)
+        else:  # each concept once; a unit no longer current is its own concept
+            seen = {(r["brand"] or "(unknown)", units_by_id[r["unit_id"]]["concept"] if r["unit_id"] in units_by_id
+                     else r["unit_id"]) for r in results}
+            by_brand = Counter(brand for brand, _ in seen)
         top = []
         for r in results[:TOP_SEARCH_MATCHES]:
             unit = units_by_id.get(r["unit_id"])
@@ -329,10 +355,14 @@ def _searches(conn: sqlite3.Connection, units_by_id: dict[str, dict]) -> list[di
 
 
 def collect(conn: sqlite3.Connection, ws: Workspace, ws_root: Path, *, max_images: int = DEFAULT_MAX_IMAGES,
-            resolved: ResolvedPacks | None = None) -> dict:
-    """Everything the page shows, as JSON-ready data."""
+            resolved: ResolvedPacks | None = None, count: str = "concepts") -> dict:
+    """Everything the page shows, as JSON-ready data. count: "concepts" (default) or "variants"."""
+    if count not in COUNT_MODES:
+        raise ValueError(f"count must be one of {COUNT_MODES}, got {count!r}")
     labels, total, reviewed = current_labels(conn)
-    units = load_units(conn, labels)
+    concepts = concept_map(conn)
+    units = load_units(conn, labels, concepts)
+    counted = counted_units(units, count)
 
     images: dict[str, str] = {}
     wanted = list(dict.fromkeys((u["img"], u["_thumb_path"]) for u in units if u["img"]))
@@ -347,19 +377,22 @@ def collect(conn: sqlite3.Connection, ws: Workspace, ws_root: Path, *, max_image
     by_brand: dict[str, list[dict]] = defaultdict(list)
     for u in units:
         by_brand[u["brand"]].append(u)
-    brands = [_brand_profile(name, us[0]["subject"], us, images) for name, us in by_brand.items()]
+    brands = [_brand_profile(name, us[0]["subject"], us, images, count) for name, us in by_brand.items()]
     present_names = set(by_brand)
     for b in ws.brands:  # configured brands without current ads still get a (empty) profile
         if b.name not in present_names:
-            brands.append(_brand_profile(b.name, b.role == "subject", [], images))
+            brands.append(_brand_profile(b.name, b.role == "subject", [], images, count))
     brands.sort(key=lambda b: (not b["is_subject"], b["name"]))
 
-    market = {kind: angle_matrix(units, kind, angle_options(resolved, ANGLE_KINDS[kind][0]) or [])
+    counted_by_brand: dict[str, list[dict]] = defaultdict(list)
+    for u in counted:
+        counted_by_brand[u["brand"]].append(u)
+    market = {kind: angle_matrix(counted, kind, angle_options(resolved, ANGLE_KINDS[kind][0]) or [])
               for kind in ANGLE_KINDS}
     visual = [
         {"brand": name, "subject": us[0]["subject"], "product": _rate(us, "shows_product"),
          "faces": _rate(us, "has_human_face")}
-        for name, us in sorted(by_brand.items(), key=lambda kv: (not kv[1][0]["subject"], kv[0]))
+        for name, us in sorted(counted_by_brand.items(), key=lambda kv: (not kv[1][0]["subject"], kv[0]))
     ]
     market["visual"] = visual
     market["open_angles"] = _open_angles(market, visual)
@@ -394,10 +427,12 @@ def collect(conn: sqlite3.Connection, ws: Workspace, ws_root: Path, *, max_image
         "date_range": [lo, hi] if lo and hi else None,
         "counts": {
             "ads": len({u["record"] for u in units}), "units": len(units),
-            "concepts": len({(_norm(u["body"]), _norm(u["headline"])) for u in units}),
+            "concepts": len({u["concept"] for u in units}),
             "brands": len(by_brand),
             "channels": sorted({u["platform"] for u in units}), "formats": sorted({u["format"] for u in units}),
         },
+        "count_mode": count, "unit_label": UNIT_LABELS[count],
+        "concepts_missing": sum(1 for u in units if u["id"] not in concepts),
         "packs": packs, "loaded_pack_version": resolved.pack_version if resolved else None,
         "small_sample": [b["name"] for b in brands if 0 < b["ads"] < SMALL_SAMPLE],
         "small_sample_threshold": SMALL_SAMPLE,
@@ -406,7 +441,7 @@ def collect(conn: sqlite3.Connection, ws: Workspace, ws_root: Path, *, max_image
     }
     return {
         "meta": meta, "questions": questions, "brands": brands, "market": market, "units": units,
-        "images": images, "searches": _searches(conn, {u["id"]: u for u in units}),
+        "images": images, "searches": _searches(conn, {u["id"]: u for u in units}, count),
     }
 
 
@@ -479,10 +514,10 @@ def _default_out(reports: Path) -> Path:
 
 
 def build_dashboard(paths: WorkspacePaths, ws: Workspace, *, out: Path | None = None,
-                    max_images: int = DEFAULT_MAX_IMAGES) -> Path:
+                    max_images: int = DEFAULT_MAX_IMAGES, count: str = "concepts") -> Path:
     resolved = load_packs(ws.packs)
     with database(paths.db) as conn:
-        data = collect(conn, ws, paths.root, max_images=max_images, resolved=resolved)
+        data = collect(conn, ws, paths.root, max_images=max_images, resolved=resolved, count=count)
     html = render(data)
     if out is None:
         reports = paths.root / "reports"

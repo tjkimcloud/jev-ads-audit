@@ -8,6 +8,8 @@
   const UNITS = DATA.units || [];
   const IMAGES = DATA.images || {};
   const BY_ID = new Map(UNITS.map(function (u) { return [u.id, u]; }));
+  // What the charts count: "concepts" (a creative repeated under several records counts once) or "ads".
+  const LABEL = (DATA.meta && DATA.meta.unit_label) || 'ads';
   const ATTRS = new Set(['class', 'href', 'target', 'rel', 'dir', 'scope', 'role', 'aria-label', 'aria-live', 'aria-hidden',
     'for', 'type', 'placeholder', 'alt', 'loading', 'tabindex', 'colspan', 'id']);
 
@@ -65,7 +67,8 @@
     const kpis = el('div', { class: 'kpis' });
     [
       ['Ads', c.ads, c.units !== c.ads ? c.units + ' creative variants' : 'current ads'],
-      ['Concepts', c.concepts, 'distinct body + headline'],
+      ['Concepts', c.concepts, m.concepts_missing ? m.concepts_missing + ' variants not grouped yet (run adsaudit concepts)'
+        : 'repeated creatives grouped'],
       ['Brands', c.brands, 'with current ads'],
       ['Channels', c.channels.length, c.channels.join(', ') || 'none'],
       ['Formats', c.formats.length, c.formats.join(', ') || 'none'],
@@ -77,7 +80,9 @@
       kpis.appendChild(tile);
     });
     root.appendChild(kpis);
-    const packs = (m.packs || []).map(function (p) { return p.pack_version + ' / ' + p.model + ' (' + p.judgments + ')'; });
+    root.appendChild(el('p', { class: 'small sub', text: m.count_mode === 'variants'
+      ? 'Charts count every ad variant (built with --count variants).'
+      : 'Charts count each concept once: a creative repeated under several ad records is one concept, judged by its earliest-collected copy.' }));    const packs = (m.packs || []).map(function (p) { return p.pack_version + ' / ' + p.model + ' (' + p.judgments + ')'; });
     root.appendChild(el('p', { class: 'small muted' },
       'Judgments: ' + (packs.length ? packs.join('; ') : 'none yet') +
       (m.loaded_pack_version ? ' · workspace packs now ' + m.loaded_pack_version : '')));
@@ -102,7 +107,7 @@
     const box = el('div', { class: 'chart' });
     box.appendChild(el('h4', null, title + ' ', el('span', { class: 'n', text: 'n=' + dist.n })));
     if (!dist.n || !dist.counts.length) {
-      box.appendChild(el('div', { class: 'empty', text: 'No judged ads.' }));
+      box.appendChild(el('div', { class: 'empty', text: 'No judged ' + LABEL + '.' }));
       return box;
     }
     dist.counts.forEach(function (pair) {
@@ -141,12 +146,12 @@
     const box = el('div', { class: 'chart' });
     box.appendChild(el('h4', null, 'All ' + kind + 's present (multi-label) ', el('span', { class: 'n', text: 'n=' + p.n })));
     if (!p.n || !p.counts.length) {
-      box.appendChild(el('div', { class: 'empty', text: p.n ? 'None above 50%.' : 'No judged ads.' }));
+      box.appendChild(el('div', { class: 'empty', text: p.n ? 'None above 50%.' : 'No judged ' + LABEL + '.' }));
       return box;
     }
     p.counts.forEach(function (pair) {
       box.appendChild(meter(pretty(pair[0]), pair[1], p.n,
-        pretty(pair[0]) + ': ' + pair[1] + ' of ' + p.n + ' ads' + (definition(qid, pair[0]) ? '\n' + definition(qid, pair[0]) : '')));
+        pretty(pair[0]) + ': ' + pair[1] + ' of ' + p.n + ' ' + LABEL + (definition(qid, pair[0]) ? '\n' + definition(qid, pair[0]) : '')));
     });
     return box;
   }
@@ -185,7 +190,9 @@
     card.appendChild(thumb(u));
     const c = el('div', { class: 'content' });
     c.appendChild(el('div', { class: 'meta' }, txt('span', u.brand), u.subject ? ' (you)' : '',
-      ' · ' + u.platform + ' · ' + u.format));
+      ' · ' + u.platform + ' · ' + u.format,
+      u.tl ? el('span', { class: 'tl', title: 'Thought Leader ad: posted from an employee’s profile, promoted by the company', text: 'Thought Leader' }) : null,
+      u.concept_size > 1 ? el('span', { class: 'dup', title: 'The same creative appears as ' + u.concept_size + ' ad variants (one concept)', text: '×' + u.concept_size }) : null));
     if (u.hook) c.appendChild(txt('div', u.hook, 'hook'));
     if (u.headline && u.headline !== u.hook) c.appendChild(txt('div', u.headline, 'small'));
     if (u.body) {
@@ -223,7 +230,11 @@
       const head = el('div', { class: 'brand-head' }, txt('h3', b.name));
       if (b.is_subject) head.appendChild(el('span', { class: 'you', text: 'you' }));
       head.appendChild(el('span', { class: 'sub small',
-        text: b.ads + ' ads · ' + b.judged + ' of ' + b.units + ' creative variants judged' }));
+        text: b.ads + ' ads · ' + b.concepts + ' concepts · ' + b.judged + ' of ' + b.counted + ' ' + LABEL + ' judged' }));
+      if (b.tl && b.tl.n) {
+        head.appendChild(el('span', { class: 'sub small', title: 'Share of ' + LABEL + ' run as Thought Leader ads (posted from an employee’s profile)',
+          text: 'Thought Leader share ' + pct(b.tl.yes, b.tl.n) + ' (' + b.tl.yes + '/' + b.tl.n + ')' }));
+      }
       sec.appendChild(head);
       const charts = el('div', { class: 'charts' });
       Object.keys(b.dist).forEach(function (qid) {
@@ -253,7 +264,7 @@
     const wrap = el('div', { class: 'card matrix-wrap' });
     wrap.appendChild(el('h3', { text: 'Brand × ' + kind }));
     wrap.appendChild(el('p', { class: 'small sub',
-      text: 'Cells: judged ads expressing the ' + kind + ' / judged ads of that brand (its primary ' + kind +
+      text: 'Cells: judged ' + LABEL + ' expressing the ' + kind + ' / judged ' + LABEL + ' of that brand (its primary ' + kind +
         ' or any ' + kind + ' scored above 50%). OPEN = no competitor uses it; CROWDED = most competitors do.' }));
     if (!m.options.length || !m.rows.length) {
       wrap.appendChild(el('p', { class: 'empty', text: 'No data.' }));
@@ -276,7 +287,7 @@
         const share = r.n ? count / r.n : 0;
         tr.appendChild(el('td', {
           class: r.n ? heatClass(share) : 'h0',
-          title: r.brand + ' – ' + pretty(o) + ': ' + count + ' of ' + r.n + ' judged ads (' + pct(count, r.n) + ')',
+          title: r.brand + ' – ' + pretty(o) + ': ' + count + ' of ' + r.n + ' judged ' + LABEL + ' (' + pct(count, r.n) + ')',
           text: r.n ? count + '/' + r.n : '-',
         }));
       });
@@ -285,7 +296,7 @@
     table.appendChild(tb);
     wrap.appendChild(table);
     const legend = el('div', { class: 'legend', 'aria-hidden': 'true' });
-    legend.appendChild(el('span', { text: 'Share of the brand’s judged ads: 0%' }));
+    legend.appendChild(el('span', { text: 'Share of the brand’s judged ' + LABEL + ': 0%' }));
     for (let i = 0; i <= 6; i++) legend.appendChild(el('span', { class: 'sw h' + i }));
     legend.appendChild(el('span', { text: '100%' }));
     wrap.appendChild(legend);
@@ -306,7 +317,7 @@
     root.appendChild(opens);
     root.appendChild(matrix('pain', mk.pain, 'pains_present'));
     root.appendChild(matrix('promise', mk.promise, 'promises_present'));
-    const vis = el('div', { class: 'card' }, el('h3', { text: 'Visuals: share of judged ads' }));
+    const vis = el('div', { class: 'card' }, el('h3', { text: 'Visuals: share of judged ' + LABEL }));
     if (!mk.visual.length) vis.appendChild(el('p', { class: 'empty', text: 'No data.' }));
     const charts = el('div', { class: 'charts' });
     mk.visual.forEach(function (v) {
@@ -393,7 +404,7 @@
       card.appendChild(el('h3', null, '“', txt('span', s.query), '”'));
       card.appendChild(el('div', { class: 'small sub',
         text: String(s.created_at).slice(0, 16).replace('T', ' ') + ' · ' + s.matches + ' matches of ' + s.candidates + ' candidates' }));
-      const by = el('div', { class: 'small' }, 'By brand: ');
+      const by = el('div', { class: 'small' }, 'By brand (' + LABEL + '): ');
       if (!s.by_brand.length) by.appendChild(document.createTextNode('none'));
       s.by_brand.forEach(function (pair, i) {
         if (i) by.appendChild(document.createTextNode(', '));
@@ -421,7 +432,10 @@
       'Labels are Jev’s answers (a small judgment model) on each ad’s current copy and image, unreviewed unless marked ✓: ' +
         m.judgments_reviewed + ' of ' + m.judgments_total + ' current judgments (' + pct(m.judgments_reviewed, m.judgments_total) +
         ') were confirmed or corrected by a person, and corrections replace Jev’s answer.',
-      'Counts are per creative variant (one current version of an ad). A pain or promise counts as present when it is the ad’s primary one or Jev scores it above 50%. Yes-rates count a probability of 50% or more as yes.',
+      (m.count_mode === 'variants'
+        ? 'Counts are per creative variant (one current version of an ad). '
+        : 'Counts are per concept: current variants of one brand and channel with the same or nearly the same copy (and matching images, when both have one) are one concept, counted once through its earliest-collected variant. The gallery still shows every variant. ') +
+        'A pain or promise counts as present when it is the ad’s primary one or Jev scores it above 50%. Yes-rates count a probability of 50% or more as yes.',
       'Image labels are experimental. Thumbnails embedded: ' + m.images_embedded + ' of ' + m.images_total +
         (m.images_total > m.images_embedded ? ' (cap ' + m.max_images + '; the rest show “image not embedded”).' : '.'),
       'Ad library data shows what ran, not how it performed: no spend, reach or results.',

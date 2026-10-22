@@ -4,7 +4,11 @@ Angles come from existing *current* judgments (state_sha256 = the element's payl
 newest such judgment per question wins). A search never triggers judging: a match without any of
 these judgments is shown as "not judged".
 
-Angle summary (computed in code, never by Jev):
+Angle summary (computed in code, never by Jev). By default it counts concepts (count="concepts"):
+the matches of one concept (adsaudit.stages.concepts: the same creative under several library
+records) count once, through the concept's representative when it matched, else through its
+best-ranked matching variant; a variant not yet grouped is a concept of its own. count="variants"
+counts every matching variant. The match list itself always shows every variant.
   - matches per brand (all matches, the subject brand's included);
   - distributions of main_promise, primary_pain, offer_type and proof_in_copy over the judged
     competitor matches;
@@ -48,6 +52,8 @@ HOOK_FIELDS = (
     "transcript_opening", "cover_text", "largest_text",
 )
 NOT_JUDGED = "not judged"
+COUNT_MODES = ("concepts", "variants")
+UNIT_LABELS = {"concepts": "concepts", "variants": "ads"}
 _SPACE = re.compile(r"\s+")
 _SLUG_JUNK = re.compile(r"[^a-z0-9]+")
 
@@ -79,6 +85,11 @@ class AngleSummary:
     judged_competitor_matches: int
     distributions: dict[str, list[tuple[str, int]]]
     unused: dict[str, list[str] | None]
+    count_mode: str = "concepts"
+
+    @property
+    def unit_label(self) -> str:
+        return UNIT_LABELS[self.count_mode]
 
 
 def _snippet(text: str, limit: int = HOOK_CHARS) -> str:
@@ -174,7 +185,19 @@ def _sorted_counts(counter: Counter) -> list[tuple[str, int]]:
     return sorted(counter.items(), key=lambda kv: (-kv[1], kv[0]))
 
 
-def summarize(matches: list[Match], resolved: ResolvedPacks | None) -> AngleSummary:
+def one_per_concept(matches: list[Match]) -> list[Match]:
+    """One match per concept, in rank order: the representative if it matched, else the best-ranked."""
+    groups: dict[str, list[Match]] = {}
+    for m in matches:
+        groups.setdefault(m.unit.concept_id or m.unit.unit_id, []).append(m)
+    return [next((m for m in ms if m.unit.unit_id == m.unit.representative), ms[0]) for ms in groups.values()]
+
+
+def summarize(matches: list[Match], resolved: ResolvedPacks | None, count: str = "concepts") -> AngleSummary:
+    if count not in COUNT_MODES:
+        raise ValueError(f"count must be one of {COUNT_MODES}, got {count!r}")
+    if count == "concepts":
+        matches = one_per_concept(matches)
     competitors = [m for m in matches if not m.unit.is_subject]
     judged = [m for m in competitors if m.judged]
     distributions = {
@@ -197,6 +220,7 @@ def summarize(matches: list[Match], resolved: ResolvedPacks | None) -> AngleSumm
         judged_competitor_matches=len(judged),
         distributions=distributions,
         unused=unused,
+        count_mode=count,
     )
 
 
@@ -286,23 +310,26 @@ def _md(outcome) -> str:
                                      m.hook, m.unit.link))
     if outcome.incomplete:
         lines += ["", f"**Incomplete:** {cell(failure_text(outcome))}"]
-    lines += ["", "## Angle summary", "", "### Matches by brand", ""]
+    label = s.unit_label
+    lines += ["", "## Angle summary", "", f"Counted by {label}"
+              + (" (a creative repeated under several ad records counts once)." if label == "concepts" else "."),
+              "", "### Matches by brand", ""]
     if s.by_brand:
-        lines += [_md_row("Brand", "Matches"), "| --- | --- |"]
+        lines += [_md_row("Brand", label.capitalize()), "| --- | --- |"]
         lines += [_md_row(brand, n) for brand, n in s.by_brand]
     else:
         lines.append("None.")
     lines += [
         "",
         (
-            f"Competitor matches: {s.competitor_matches}, judged: {s.judged_competitor_matches} "
+            f"Competitor matches: {s.competitor_matches} {label}, judged: {s.judged_competitor_matches} "
             f"(the others are {NOT_JUDGED}; run the judge stage to include them)."
         ),
     ]
     for qid in DISTRIBUTION_QUESTIONS:
         lines += ["", f"### {qid} (judged competitor matches)", ""]
         if s.distributions[qid]:
-            lines += [_md_row("Value", "Ads"), "| --- | --- |"]
+            lines += [_md_row("Value", label.capitalize()), "| --- | --- |"]
             lines += [_md_row(value, n) for value, n in s.distributions[qid]]
         else:
             lines.append("No data.")
