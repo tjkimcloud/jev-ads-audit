@@ -100,6 +100,26 @@ def _value(qid: str, answer_json: str | None) -> str | float | None:
     return choice if isinstance(choice, str) else None
 
 
+def hook_text(payload_json: str | None) -> str | None:
+    """The hook line of a hook element's payload (first non-empty HOOK_FIELDS value), or None."""
+    try:
+        payload = json.loads(payload_json) if payload_json else None
+    except ValueError:
+        return None
+    if not isinstance(payload, dict):
+        return None
+    return next((payload[f] for f in HOOK_FIELDS if isinstance(payload.get(f), str) and payload[f].strip()), None)
+
+
+def expressed(choice: str | None, present: dict[str, float]) -> set[str]:
+    """The angles one ad expresses: its primary choice plus every option whose noul is above
+    PRESENT_THRESHOLD."""
+    out = {o for o, p in present.items() if p > PRESENT_THRESHOLD}
+    if choice:
+        out.add(choice)
+    return out
+
+
 def _chunks(items: list[str], size: int = 500):
     for i in range(0, len(items), size):
         yield items[i : i + size]
@@ -130,11 +150,7 @@ def attach_angles(conn: sqlite3.Connection, matches: list[Match]) -> None:
             "AND payload IS NOT NULL",
             chunk,
         ):
-            try:
-                payload = json.loads(r["payload"])
-            except ValueError:
-                continue
-            text = next((payload[f] for f in HOOK_FIELDS if isinstance(payload.get(f), str) and payload[f].strip()), None)
+            text = hook_text(r["payload"])
             if text:
                 by_id[r["unit_id"]].hook = _snippet(text)
     for m in matches:
@@ -143,7 +159,8 @@ def attach_angles(conn: sqlite3.Connection, matches: list[Match]) -> None:
             m.hook = _snippet(pieces[0]) if pieces else ""
 
 
-def _options(resolved: ResolvedPacks | None, qid: str) -> list[str] | None:
+def angle_options(resolved: ResolvedPacks | None, qid: str) -> list[str] | None:
+    """The options of choice question qid in the loaded packs, fallbacks (other, unclear, ...) left out."""
     if resolved is None:
         return None
     for questions in resolved.elements.values():
@@ -165,18 +182,15 @@ def summarize(matches: list[Match], resolved: ResolvedPacks | None) -> AngleSumm
     }
     unused: dict[str, list[str] | None] = {}
     for kind, (choice_qid, _) in ANGLE_KINDS.items():
-        options = _options(resolved, choice_qid)
-        expressed: set[str] = set()
+        options = angle_options(resolved, choice_qid)
+        used: set[str] = set()
         informed = False
         for m in judged:
             # The primary choice always counts; per-option nouls above the threshold add to it.
-            if m.angles.get(choice_qid):
+            if m.angles.get(choice_qid) or m.present[kind]:
                 informed = True
-                expressed.add(m.angles[choice_qid])
-            if m.present[kind]:
-                informed = True
-                expressed |= {o for o, p in m.present[kind].items() if p > PRESENT_THRESHOLD}
-        unused[kind] = [o for o in options if o not in expressed] if options is not None and informed else None
+                used |= expressed(m.angles.get(choice_qid), m.present[kind])
+        unused[kind] = [o for o in options if o not in used] if options is not None and informed else None
     return AngleSummary(
         by_brand=_sorted_counts(Counter(m.unit.brand for m in matches)),
         competitor_matches=len(competitors),
