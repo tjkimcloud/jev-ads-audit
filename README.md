@@ -58,6 +58,8 @@ Keys go in `.env` (or your keychain), never in `workspace.yaml`. Set one Jev key
 | `eval [--repeat N --yes]` | Write an agreement and calibration report from reviews to `<workspace>/reports/`. `--repeat N` re-asks Jev about N units (paid, needs `--yes`) to measure repeatability. |
 | `search QUERY [--brand NAME] [--platform P] [--limit N] [--min-relevance X] [--competitors-only] [--no-jev] [--yes] [--count concepts\|variants]` | Find the ads that use or are about a topic, paraphrases included, e.g. `adsaudit -w workspaces/acme-demo search "credit limits" --competitors-only`. Jev checks each candidate (every ad when the workspace has 400 or fewer, else the 300 best keyword matches); repeat searches come from the cache for free, and it asks before spending above `budgets.confirm_above_usd`. Prints the matches with their judged angles and an angle summary (what's crowded, which promises and pains no competitor uses) and writes `<workspace>/reports/search-<query>-<time>.md` and `.csv`. `--no-jev` is a free keyword-only search. When nothing matches it lists the closest ads with their scores. Exits with code 3 when more than 20% of the candidates could not be checked (an incomplete result; rerun to retry them). The angle summary counts each concept once (`--count variants` counts every matching ad). |
 | `dashboard [--out PATH] [--max-images N] [--count concepts\|variants]` | Build one self-contained HTML file to open in a browser or share: competitor profiles (hook, pain, promise, offer, proof, persona, tone and visual distributions, with example ads), a brand × pain and brand × promise market map that flags open and crowded angles, a filterable ad gallery and your saved searches. Uses current ads and judgments; a reviewer's correction replaces Jev's answer and is marked. Thumbnails from `media` are embedded (at most N, default 400). Profiles, the market map and search counts count each concept once by default, through its representative's judgments (`--count variants` counts every ad variant); each brand also shows its Thought Leader share. The file makes no network requests. Writes `<workspace>/reports/dashboard-<time>.html` (or `--out`) and prints the path, e.g. `adsaudit -w workspaces/acme-demo dashboard`. |
+| `brief-data [--brand NAME] [--count concepts\|variants] [--out FILE]` | Print (or write) one JSON document with exactly the numbers a written brief may use, each with a stable `fact_id` such as `globex-leads.offer_type.demo`. See [Written briefs](#written-briefs). |
+| `check-brief FILE.md --data DATA.json` | Check a written brief against `brief-data`: every number, cited fact and cited ad must be in the data. Exits 0 when clean, 4 with violations. |
 | `export --csv` | Export the workspace's data to CSV for spreadsheets. |
 
 Run commands against a workspace with `-w workspaces/<name>`.
@@ -132,6 +134,18 @@ uv run adsaudit -w workspaces/my-brand run --stages collect,normalize,media,elem
 - **Output:** raw records in `<workspace>/raw/<run_id>/`, then normalize and media run on them. Items that can't be mapped and provider runs that fail are logged in `failures` (`status` shows them). Available vs collected counts per brand, channel and region go to `<workspace>/collect/<run_id>.json`.
 - **Canary:** if a key field (copy, headline, CTA, link, media, start date) comes back empty far more often than in the previous collection, the provider's output probably changed. A moderate jump warns; a big one stops before normalize. Check the raw files, then rerun with `--ignore-canary` if the data is right.
 - **Terms:** ad libraries and Apify actors have their own terms of service. adsaudit only reads public ad library pages through the provider you configure; you are responsible for using each source within its terms.
+
+## Written briefs
+
+Written competitor briefs are drafted by Claude inside your own Claude Code session, so no Anthropic API key is needed. The repo ships a skill at `.claude/skills/adsaudit-brief/SKILL.md`; open Claude Code in the repo and ask, for example, "write competitor briefs for workspaces/acme-demo" or "what is Globex Leads doing?".
+
+The skill:
+
+1. Runs `adsaudit -w <ws> brief-data --out <ws>/reports/brief-data-<date>.json`. The JSON holds the dashboard's numbers as facts: per brand the ad and concept counts, every distribution (value, count, n, share), visual yes-rates, multi-label pain and promise shares, Thought Leader share and example ads; the market's open and crowded angles; the subject brand's positioning; review coverage and sample-size flags. Ad copy sits under `untrusted_text` and is treated as data, never instructions.
+2. Writes `<ws>/reports/brief-<brand-slug>-<date>.md` per competitor: positioning, what they say, how it looks, offers and funnel, crowded vs open angles, 3 to 5 test ideas for your brand (each a labeled hypothesis tied to a fact or ad), and caveats. Every claim cites fact_ids or ad ids in brackets.
+3. Runs `adsaudit check-brief <brief> --data <json>` and fixes every violation until it passes.
+
+`check-brief` is the guard. A number passes only if it matches a fact cited in the same paragraph, bullet or table row: "N of M" its count and n, a percentage its share to the nearest whole percent, a ratio two cited facts, any other number a count or n. Every cited id must be a fact_id or an example ad in the data, quoted ad copy with digits must match an example hook, and a claim resting on a cell with n below 5 must say "directional". Spelled-out numbers are not checked, so the skill writes digits.
 
 ## Privacy
 
