@@ -31,7 +31,7 @@ from adsaudit.ops.estimate import Mode, bucket_for
 from adsaudit.ops.manifest import utc_now
 from adsaudit.ops.prices import check_bucket
 
-__all__ = ["BudgetExceeded", "SpendGuard", "bucket_for", "RESERVED_UNIT"]
+__all__ = ["BudgetExceeded", "SpendGuard", "bucket_for", "max_ads_for", "RESERVED_UNIT"]
 
 log = logging.getLogger(__name__)
 
@@ -168,23 +168,28 @@ class SpendGuard:
         self._conn.execute("DELETE FROM costs WHERE cost_id = ?", (cost_id,))
 
     def max_ads(self, channel: Channel | str, brand: str) -> int:
-        """Cap on ads to collect for one brand on one channel, per region unit (see estimate.region_units).
+        """Cap on ads to collect for one brand on one channel, per region unit. See `max_ads_for`."""
+        return max_ads_for(self._ws, self._mode, channel, brand)
 
-        An explicit per-brand sample for the guard's mode is its own cap. "all" sampling (allowed
-        only on Meta) is capped at meta_all_active_ads_assumed x HEADROOM, rounded down (37 by
-        default). Returns 0 when the channel isn't in the workspace or the brand has no ID on it.
-        ValueError for an unknown brand or channel name.
-        """
-        channel = Channel(channel)
-        match = next((b for b in self._ws.brands if b.name == brand), None)
-        if match is None:
-            raise ValueError(f"unknown brand {brand!r}")
-        if channel not in self._ws.channels or not match.ids.get(channel):
-            return 0
-        sampling = self._ws.sampling_for(channel)
-        value = sampling.pilot_per_brand if self._mode == "pilot" else sampling.full_per_brand
-        if value == "all":
-            # Read at call time so a changed assumption or headroom takes effect without a reimport.
-            assumed = _estimate.ASSUMPTIONS.meta_all_active_ads_assumed * _estimate.HEADROOM
-            return math.floor(round(assumed, 9))
-        return value
+
+def max_ads_for(ws: Workspace, mode: Mode, channel: Channel | str, brand: str) -> int:
+    """Cap on ads to collect for one brand on one channel, per region unit (see estimate.region_units).
+
+    An explicit per-brand sample for the mode is its own cap. "all" sampling (allowed only on
+    Meta) is capped at meta_all_active_ads_assumed x HEADROOM, rounded down (37 by default).
+    Returns 0 when the channel isn't in the workspace or the brand has no ID on it.
+    ValueError for an unknown brand or channel name.
+    """
+    channel = Channel(channel)
+    match = next((b for b in ws.brands if b.name == brand), None)
+    if match is None:
+        raise ValueError(f"unknown brand {brand!r}")
+    if channel not in ws.channels or not match.ids.get(channel):
+        return 0
+    sampling = ws.sampling_for(channel)
+    value = sampling.pilot_per_brand if mode == "pilot" else sampling.full_per_brand
+    if value == "all":
+        # Read at call time so a changed assumption or headroom takes effect without a reimport.
+        assumed = _estimate.ASSUMPTIONS.meta_all_active_ads_assumed * _estimate.HEADROOM
+        return math.floor(round(assumed, 9))
+    return value

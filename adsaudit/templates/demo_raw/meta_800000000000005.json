@@ -26,6 +26,8 @@
     {
       "body": "Clean data in, pipeline out.",
       "headline": null,
+      "headlines": [],
+      "sender": null,
       "description": null,
       "cta_text": "Learn More",
       "display_url": null,

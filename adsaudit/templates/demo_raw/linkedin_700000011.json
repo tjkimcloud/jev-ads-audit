@@ -26,6 +26,8 @@
     {
       "body": "How many deals did you lose last quarter because you called too late?",
       "headline": "Intent signals, daily",
+      "headlines": [],
+      "sender": null,
       "description": null,
       "cta_text": "Learn more",
       "display_url": null,

@@ -26,6 +26,8 @@
     {
       "body": "I spent ten years as an SDR manager. The single biggest drain on my team was dialing numbers that didn't connect. That's why I joined Acme Data.",
       "headline": null,
+      "headlines": [],
+      "sender": null,
       "description": null,
       "cta_text": null,
       "display_url": null,

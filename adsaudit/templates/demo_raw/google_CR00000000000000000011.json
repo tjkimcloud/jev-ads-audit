@@ -25,6 +25,8 @@
     {
       "body": null,
       "headline": "Acme Data vs Initech Intel | Compare Data Providers",
+      "headlines": [],
+      "sender": null,
       "description": "Side-by-side: coverage, freshness and pricing. Read the comparison.",
       "cta_text": null,
       "display_url": "initech-intel.example/compare",

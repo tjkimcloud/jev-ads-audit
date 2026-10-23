@@ -70,7 +70,7 @@ class ElementsReport:
 # --- current variants and assets (the views in 0002 define "current") -------------------------
 
 _CURRENT_VARIANTS = """
-    SELECT v.variant_id, v.record_id, v.body, v.headline, v.description, v.cta_text, v.display_url,
+    SELECT v.variant_id, v.record_id, v.body, v.headline, v.headlines, v.sender, v.description, v.cta_text, v.display_url,
            COALESCE(v.destination_url_clean, v.destination_url_raw) AS destination_url, v.primary_text_cutoff,
            a.platform, a.sub_platform, a.format, a.brand, a.is_subject_brand, a.is_lead_form
     FROM current_variants v JOIN ads a ON a.record_id = v.record_id
@@ -100,6 +100,7 @@ def _current_units(conn: sqlite3.Connection) -> list[UnitIn]:
                 body=v["body"], headline=v["headline"], description=v["description"], cta_text=v["cta_text"],
                 display_url=v["display_url"], destination_url=v["destination_url"],
                 primary_text_cutoff=v["primary_text_cutoff"], assets=assets,
+                headlines=tuple(json.loads(v["headlines"])) if v["headlines"] else (), sender=v["sender"],
             )
         )
     return units

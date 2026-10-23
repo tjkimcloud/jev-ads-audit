@@ -26,6 +26,8 @@
     {
       "body": "Hi there, quick question from the Acme Data team.\nWould a free audit of your CRM's contact data be useful? We'll show you how many records are out of date.",
       "headline": null,
+      "headlines": [],
+      "sender": null,
       "description": null,
       "cta_text": "Yes, audit my data",
       "display_url": null,
@@ -36,6 +38,8 @@
     {
       "body": "Hi there, quick question from the Acme Data team.\nNot the right time? Here's our two-page guide to keeping CRM data clean instead.",
       "headline": null,
+      "headlines": [],
+      "sender": null,
       "description": null,
       "cta_text": "Send me the guide",
       "display_url": null,

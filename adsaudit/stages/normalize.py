@@ -200,11 +200,12 @@ _DATES_ONLY = f"UPDATE ads SET {_MERGE_DATES} WHERE record_id = :record_id"
 
 _UPSERT_VARIANT = """
     INSERT INTO variants (
-        variant_id, record_id, version_index, body, headline, description, cta_text, display_url,
+        variant_id, record_id, version_index, body, headline, headlines, sender, description, cta_text, display_url,
         destination_url_raw, destination_url_clean, primary_text_cutoff, last_observed_run, last_collected_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT (variant_id) DO UPDATE SET
-        body = excluded.body, headline = excluded.headline, description = excluded.description,
+        body = excluded.body, headline = excluded.headline, headlines = excluded.headlines,
+        sender = excluded.sender, description = excluded.description,
         cta_text = excluded.cta_text, display_url = excluded.display_url,
         destination_url_raw = excluded.destination_url_raw,
         destination_url_clean = excluded.destination_url_clean,
@@ -264,7 +265,9 @@ def _store_ad(
         conn.execute(
             _UPSERT_VARIANT,
             (
-                variant_id, record_id, vi, variant.body, variant.headline, variant.description, variant.cta_text,
+                variant_id, record_id, vi, variant.body, variant.headline,
+                json.dumps(variant.headlines, ensure_ascii=False) if variant.headlines else None, variant.sender,
+                variant.description, variant.cta_text,
                 variant.display_url, variant.destination_url, clean_url(variant.destination_url),
                 variant.primary_text_cutoff, run_id, collected_at,
             ),

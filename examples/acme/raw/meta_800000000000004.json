@@ -25,6 +25,8 @@
     {
       "body": "Bounce rates over 5%? Your data is costing you meetings.",
       "headline": "Fix your bounce rate",
+      "headlines": [],
+      "sender": null,
       "description": null,
       "cta_text": "Learn More",
       "display_url": null,
@@ -48,6 +50,8 @@
     {
       "body": "What's a bad phone number worth? About four wasted minutes a dial.",
       "headline": "Every dial counts",
+      "headlines": [],
+      "sender": null,
       "description": null,
       "cta_text": "Learn More",
       "display_url": null,
@@ -71,6 +75,8 @@
     {
       "body": "Verified contact data with 98% accuracy, re-checked every month.",
       "headline": "98% accuracy",
+      "headlines": [],
+      "sender": null,
       "description": null,
       "cta_text": "Learn More",
       "display_url": null,

@@ -25,6 +25,8 @@
     {
       "body": "Get a free sample list of 25 accounts showing buying intent in your category.",
       "headline": "Your free intent sample",
+      "headlines": [],
+      "sender": null,
       "description": null,
       "cta_text": "Get sample",
       "display_url": null,

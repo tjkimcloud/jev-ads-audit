@@ -26,6 +26,8 @@
     {
       "body": null,
       "headline": "Which accounts just switched CRMs?",
+      "headlines": [],
+      "sender": null,
       "description": "Weekly install-base updates from Initech Intel.",
       "cta_text": "See accounts",
       "display_url": null,

@@ -25,6 +25,8 @@
     {
       "body": null,
       "headline": null,
+      "headlines": [],
+      "sender": null,
       "description": null,
       "cta_text": null,
       "display_url": null,

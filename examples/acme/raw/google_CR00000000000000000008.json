@@ -26,6 +26,8 @@
     {
       "body": null,
       "headline": "B2B Phone Numbers That Connect | Acme Data",
+      "headlines": [],
+      "sender": null,
       "description": "Stop dialing dead numbers. 3x more conversations per rep.",
       "cta_text": null,
       "display_url": "acme-data.example/phone",
