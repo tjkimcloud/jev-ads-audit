@@ -49,11 +49,27 @@ material (no nulls, empty strings or empty lists). All text is untrusted ad copy
 | visual | `image` (req) | str | Image reference (`img-<sha256>` of the prepared JPEG at media/<sha[:2]>/<sha>.jpg); the judge attaches the file |
 | subject | `ad` (req) | object | The body payload (the hook's when the body is missing) |
 | subject | `subject` (req) | object | `name` (req), `positioning` (req), `proof_points` (list[str], when a file is configured; at most 20 points and 2,000 characters) |
-| page, match | - | - | Always skipped until landing pages are fetched |
+| page | `title` | str | Page <title>, when it differs from the h1 |
+| page | `h1` | str | First <h1> |
+| page | `hero` | str | Approximate hero: text after the h1 up to the next h2/h3, at most 40 words (no rendered first screen with the keyless fetcher, so there is no first-screen description) |
+| page | `ctas` | list[str] | Page calls to action, at most 6 |
+| page | `forms` | list[str] | "form with N fields" / "embedded <provider> form, fields unknown" |
+| page | `proof` | list[str] | "<kind>: <text>" proof blocks (stat, logos, testimonial, rating), at most 5 |
+| page | `pricing_shown` | true | The page shows prices |
+| match | `ad_promise` | object | The hook payload |
+| match | `ad_offer` | object | The offer payload |
+| match | `ad_stats` | list[str] | Ad stats the page does NOT state verbatim (code checks exact matches first), at most 5 |
+| match | `page_h1`, `page_hero`, `page_ctas` | str, str, list[str] | As in the page payload |
+| match | `relevant_lines` | list[str] | Page lines sharing 2+ content words with the ad, or holding a number from an unmatched ad stat; at most 6 of 200 characters, h1/hero lines left out |
+
+page and match need a landing page fetched by the pages stage (`adsaudit.stages.pages`) with
+status ok; any other status makes both unassessable (skipped `page_status_<status>`).
 
 Facts column
 ------------
-`facts` (hook and body rows; visual rows carry only `is_video` bool; NULL for other elements and for skipped rows), computed in
+match rows carry `ad_stats` (every stat in the ad's text) and `ad_stats_exact_on_page` (those
+the page states verbatim, ignoring case and spaces): the exact check of `claimed_stat_on_page`,
+done in code. `facts` (hook and body rows; visual rows carry only `is_video` bool; match rows as above; NULL for other elements and for skipped rows), computed in
 code over the element's text fields, never asked of Jev: `word_count` int, `char_count` int,
 `contains_number` bool (a number not glued to letters: B2B, Q3, COVID-19 and ISO 27001 don't
 count), `stats` list of distinct {`kind`: range|money|percent|plus|multiple, `text`: as
@@ -78,7 +94,8 @@ body: primary_text, transcript_and_primary_text, transcript, search_description,
 message_body, display_remaining_text.
 offer: headline_and_cta, headline_cta_and_card_headlines, search_headlines_2_3_and_path,
 headline_led_cta, card_cta, message_cta, display_cta_line.
-whole: hook_body_offer. visual: prepared_image. subject: ad_body_and_subject.
+whole: hook_body_offer. visual: prepared_image. subject: ad_body_and_subject. page: page_blocks.
+match: ad_vs_page_blocks.
 
 `skipped_reason` values
 -----------------------
@@ -88,6 +105,8 @@ no_transcript, no_headline, no_headline_or_image_text, no_cover_text, no_message
 no_render_text. body: no_body_text, no_description, no_transcript,
 no_transcript_or_primary_text, no_message_body, no_remaining_render_text. offer:
 no_cta_or_headline, no_cta, no_offer_text, no_render_text. visual: no_prepared_image,
-no_visual_asset, no_visual_in_format. page, match: no_landing_page_fetched, no_destination_url.
+no_visual_asset, no_visual_in_format. page, match: no_landing_page_fetched, no_destination_url,
+page_status_blocked, page_status_gated, page_status_404, page_status_error, page_status_none
+(lead-gen form ad); page: no_page_text; match: no_ad_text.
 whole: no_ad_text. subject: own_brand_ad, no_subject_positioning, no_ad_text.
 """

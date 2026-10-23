@@ -50,8 +50,9 @@ Keys go in `.env` (or your keychain), never in `workspace.yaml`. Set one Jev key
 | `estimate [--pilot]` | Estimate cost before a run. Estimates are padded 25% and list their assumptions. `--pilot` sizes a small trial run. |
 | `resolve [--brands LIST] [--channels LIST] [--all]` | Confirm each unverified advertiser ID by eye: prints its public ad library page, asks y/n, and writes `verified: true` into `workspace.yaml` (comments kept). Only verified IDs are collected. |
 | `collect [--channels LIST] [--brands LIST] [--mode pilot\|full] [--dry-run] [--yes] [--ignore-canary]` | Collect ads from the ad libraries (paid, needs `APIFY_TOKEN`), then run normalize and media on them. See [Collection](#collection). |
-| `run --stages collect,normalize,media,elements,concepts,judge [--raw DIR] [--mode pilot\|full] [--limit N] [--dry-run] [--yes]` | Run pipeline stages in order under one recorded run. Raw records come from `<workspace>/raw` unless `--raw` is given. Before judging it shows the Jev estimate and asks when it is above `budgets.confirm_above_usd` (`--yes` skips the question). `--dry-run` plans the judge stage without calling Jev. |
+| `run --stages collect,normalize,media,pages,elements,concepts,judge [--raw DIR] [--mode pilot\|full] [--limit N] [--dry-run] [--yes]` | Run pipeline stages in order under one recorded run. Raw records come from `<workspace>/raw` unless `--raw` is given. Before judging it shows the Jev estimate and asks when it is above `budgets.confirm_above_usd` (`--yes` skips the question). `--dry-run` plans the judge stage without calling Jev. |
 | `media [--limit N]` | Download each current ad image (images, carousel cards, document pages, logos, video posters) and store a Jev-ready JPEG plus a thumbnail under `<workspace>/media/` (gitignored). Public addresses only, one request per second per host, 20 MB and 20 s per image. Already prepared images are skipped; failures are logged with the host only. Same as `run --stages media`. |
+| `pages [--limit N]` | Fetch each distinct landing page of the current ads once per run and link every ad to its page, so the page and ad-vs-page questions can be asked. Keyless plain HTTP. See [Landing pages](#landing-pages). Same as `run --stages pages`. |
 | `concepts` | Group repeated creatives into concepts: current variants of one brand and platform whose copy is identical, or nearly identical (word 3-shingle Jaccard of at least 0.85, with images within 8 bits of dHash when both are hashed), become one concept represented by its earliest-collected variant. Free, offline, rebuilt in full each time; prints variants and concepts per brand. Same as `run --stages concepts`. Rerun it after `normalize` so new ads are grouped. |
 | `import-csv FILE --platform P [--out DIR]` | Turn a CSV of ads (one row per variant) into raw records for `run --stages normalize`. Writes to `<workspace>/raw` by default. |
 | `review [--reviewer NAME] [--no-browser] [--mode ads\|cards] [--focus \| --questions IDS] [--ads N]` | Open a local review page (127.0.0.1 only) to confirm or correct judgments. Ctrl-C stops it. See [Reviewing judgments](#reviewing-judgments). |
@@ -134,6 +135,22 @@ uv run adsaudit -w workspaces/my-brand run --stages collect,normalize,media,elem
 - **Output:** raw records in `<workspace>/raw/<run_id>/`, then normalize and media run on them. Items that can't be mapped and provider runs that fail are logged in `failures` (`status` shows them). Available vs collected counts per brand, channel and region go to `<workspace>/collect/<run_id>.json`.
 - **Canary:** if a key field (copy, headline, CTA, link, media, start date) comes back empty far more often than in the previous collection, the provider's output probably changed. A moderate jump warns; a big one stops before normalize. Check the raw files, then rerun with `--ignore-canary` if the data is right.
 - **Terms:** ad libraries and Apify actors have their own terms of service. adsaudit only reads public ad library pages through the provider you configure; you are responsible for using each source within its terms.
+
+## Landing pages
+
+The `pages` stage runs between `media` and `elements`:
+
+```bash
+uv run adsaudit -w workspaces/my-brand pages --limit 20       # try a few pages first
+uv run adsaudit -w workspaces/my-brand run --stages pages,elements,judge
+```
+
+- **What it fetches:** every distinct cleaned destination URL of the current ads (tracking parameters stripped, so many ads share one page), plus carousel cards that link elsewhere. Each URL is fetched once per run. Lead-gen form ads have no page and are linked as `lead_form`.
+- **How:** plain HTTP, no key and no browser (`providers.pages: http`). `firecrawl`, the template default, falls back to http with a note until the Firecrawl client is built. Public addresses only, every redirect hop checked and recorded, one request per second per host, 5 MB and 20 s per page, HTML only.
+- **Statuses:** `ok`, `blocked` (401/403/429 or a bot-challenge page), `gated` (a login wall), `404`, or `error` (anything else, including a JavaScript-only page with no readable text). Only `ok` pages are judged; any other status skips the page and match questions as `page_status_<status>`. Non-ok pages are logged in `failures` with the host only. Region-specific pages aren't detected yet.
+- **Extracted:** title, h1, hero, calls to action, forms (field counts; HubSpot, Marketo, Pardot and Typeform embeds marked `unknown`), proof (stats, "trusted by" lines and logo strips, testimonials, rating badges), pricing, tracking tags (LinkedIn Insight Tag, Meta Pixel, Google tag, Google Tag Manager, OpenAI pixel) and a content hash. Without a browser the **hero is an approximation**: the 40 words after the first h1, up to the next h2. There is no screenshot or first-screen description yet.
+- **Ad vs page:** `match` pairs the ad's hook and offer with the page's h1, hero, calls to action and up to 6 page lines that share words with the ad. Ad stats the page states word for word are settled in code; only the rest go to Jev for `claimed_stat_on_page`.
+- **Change detection:** each fetch is compared with the URL's previous one. An unchanged page gives the same element payloads, so judge has nothing new to ask.
 
 ## Written briefs
 

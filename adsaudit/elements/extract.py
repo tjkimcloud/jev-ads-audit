@@ -27,11 +27,13 @@ Logo assets are never used as "the first asset".
 
 from __future__ import annotations
 
+import re
+import unicodedata
 from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import urlsplit
 
-from adsaudit.elements.facts import compute_facts
+from adsaudit.elements.facts import compute_facts, extract_stats
 from adsaudit.elements.language import is_english
 from adsaudit.judge.images import image_ref
 from adsaudit.elements.text import (
@@ -63,6 +65,15 @@ NO_VISUAL_ASSET = "no_visual_asset"
 NO_AD_TEXT = "no_ad_text"
 OWN_BRAND = "own_brand_ad"
 NO_POSITIONING = "no_subject_positioning"
+NO_PAGE_TEXT = "no_page_text"
+PAGE_STATUS_PREFIX = "page_status_"  # + the page's status: blocked, gated, 404, error, none (lead form)
+
+MAX_PAGE_CTAS = 6
+MAX_PAGE_PROOF = 5
+MAX_AD_STATS = 5
+MAX_RELEVANT_LINES = 6
+MAX_RELEVANT_CHARS = 200
+MIN_LINE_OVERLAP = 2
 
 
 @dataclass(frozen=True)
@@ -79,6 +90,21 @@ class AssetIn:
     card_destination_url: str | None = None
     sha256: str | None = None  # of the prepared image, set by the media stage
     path: str | None = None
+
+
+@dataclass(frozen=True)
+class PageIn:
+    """The landing page linked to a unit (adsaudit.stages.pages). status "none" = lead-form ad."""
+
+    status: str
+    title: str | None = None
+    h1: str | None = None
+    hero_text: str | None = None
+    ctas: tuple[str, ...] = ()
+    forms: tuple[dict, ...] = ()
+    proof_blocks: tuple[dict, ...] = ()
+    pricing_present: bool = False
+    lines: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -102,6 +128,7 @@ class UnitIn:
     assets: tuple[AssetIn, ...]
     headlines: tuple[str, ...] = ()  # Google search headlines 1..n, when the source gives them as a list
     sender: str | None = None  # message ads
+    page: PageIn | None = None  # the fetched landing page, when the pages stage linked one
 
 
 @dataclass(frozen=True)
@@ -374,9 +401,111 @@ def _visual(u: UnitIn, route: str) -> Element:
     return Element("visual", {"image": ref}, "prepared_image", None, None, facts)
 
 
-def _page_reason(u: UnitIn) -> str:
+def _page_reason(u: UnitIn) -> str | None:
+    """Why page and match are skipped, or None when the unit has a fetched page with status ok."""
+    if u.page is not None:
+        return None if u.page.status == "ok" else PAGE_STATUS_PREFIX + u.page.status
     has_link = u.destination_url or any(a.card_destination_url for a in u.assets)
     return NO_PAGE if has_link else NO_DESTINATION
+
+
+def _form_text(form: dict) -> str:
+    fields = form.get("fields")
+    if fields == "unknown":
+        return f"embedded {form.get('provider') or 'third-party'} form, fields unknown"
+    return f"form with {fields} field{'' if fields == 1 else 's'}"
+
+
+def _page(p: PageIn) -> Element:
+    title = p.title if p.title and p.title != p.h1 else None
+    fields = _clean_fields(
+        title=title, h1=p.h1, hero=p.hero_text, ctas=list(p.ctas[:MAX_PAGE_CTAS]),
+        forms=[_form_text(f) for f in p.forms],
+        proof=[f"{b.get('kind')}: {b.get('text')}" for b in p.proof_blocks[:MAX_PAGE_PROOF]],
+        pricing_shown=p.pricing_present,
+    )
+    if not fields:
+        return _skipped("page", NO_PAGE_TEXT)
+    return Element("page", fields, "page_blocks", None, None)
+
+
+_TOKEN = re.compile(r"[a-z0-9]+")
+_STOPWORDS = frozenset(
+    "about above after again also because been before being both could does doing down each from further "
+    "have having here into just more most other ours over same should some such than that their them then "
+    "there these they this those through under until very were what when where which while will with would "
+    "your yours".split()
+)
+
+
+def _fold(text: str) -> str:
+    return unicodedata.normalize("NFKC", text).casefold()
+
+
+def _squash(text: str) -> str:
+    return re.sub(r"\s+", "", _fold(text))
+
+
+def _content_words(text: str) -> set[str]:
+    """Lowercase words of 4+ letters that aren't stopwords (a plural "s" dropped), plus numbers."""
+    words = set()
+    for w in _TOKEN.findall(_fold(text)):
+        if w.isdigit():
+            words.add(w)
+        elif len(w) >= 4 and w not in _STOPWORDS:
+            words.add(w[:-1] if len(w) > 4 and w.endswith("s") else w)
+    return words
+
+
+def _strings(fields: dict[str, Any]) -> list[str]:
+    out: list[str] = []
+    for v in fields.values():
+        if isinstance(v, str):
+            out.append(v)
+        elif isinstance(v, list):
+            out += [x for x in v if isinstance(x, str)]
+    return out
+
+
+def _relevant_lines(p: PageIn, ad_text: str, stat_numbers: set[str]) -> list[str]:
+    """Page lines sharing at least MIN_LINE_OVERLAP content words with the ad, or holding a number
+    from an ad stat the page doesn't state verbatim; the best MAX_RELEVANT_LINES, in page order.
+    Lines already sent as the page's h1 or hero are left out."""
+    ad_words = _content_words(ad_text)
+    shown = {_fold(x) for x in (p.h1, p.hero_text) if x}
+    hero = _fold(p.hero_text or "")
+    scored = []
+    for i, line in enumerate(p.lines):
+        folded = _fold(line)
+        if folded in shown or folded in hero:
+            continue
+        score = len(_content_words(line) & ad_words)
+        if stat_numbers & set(_TOKEN.findall(folded)):
+            score += MIN_LINE_OVERLAP
+        if score >= MIN_LINE_OVERLAP:
+            scored.append((-score, i, line))
+    best = sorted(scored)[:MAX_RELEVANT_LINES]
+    return [truncate_at_word(line, MAX_RELEVANT_CHARS)[0] for _, _, line in sorted(best, key=lambda t: t[1])]
+
+
+def _match(u: UnitIn, p: PageIn, hook: _Part, body: _Part, offer: _Part) -> Element:
+    if not (hook.present or offer.present):
+        return _skipped("match", NO_AD_TEXT)
+    stats = [s["text"] for s in extract_stats(_all_text(u))]
+    page_text = _squash("\n".join([p.title or "", p.h1 or "", p.hero_text or "", *p.lines]))
+    exact = [s for s in stats if _squash(s) in page_text]
+    unmatched = [s for s in stats if s not in exact]
+    numbers = {t for s in unmatched for t in _TOKEN.findall(_fold(s)) if t.isdigit()}
+    ad_text = "\n".join(t for part in (hook, body, offer) if part.present for t in _strings(part.fields))
+    payload = _clean_fields(
+        ad_promise=dict(hook.fields) if hook.present else None,
+        ad_offer=dict(offer.fields) if offer.present else None,
+        ad_stats=unmatched[:MAX_AD_STATS],
+        page_h1=p.h1, page_hero=p.hero_text, page_ctas=list(p.ctas[:MAX_PAGE_CTAS]),
+        relevant_lines=_relevant_lines(p, ad_text, numbers),
+    )
+    facts = {"ad_stats": stats, "ad_stats_exact_on_page": exact}
+    return Element("match", payload, "ad_vs_page_blocks", None, None, facts)
 
 
 def _subject(u: UnitIn, ctx: Context, hook: _Part, body: _Part) -> Element:
@@ -409,14 +538,18 @@ def extract_unit(u: UnitIn, ctx: Context) -> list[Element]:
         Element("whole", combined, "hook_body_offer", None, None) if combined else _skipped("whole", NO_AD_TEXT)
     )
     page_reason = _page_reason(u)
+    if page_reason is None and u.page is not None:
+        page, match = _page(u.page), _match(u, u.page, hook, body, offer)
+    else:
+        page, match = _skipped("page", page_reason or NO_PAGE), _skipped("match", page_reason or NO_PAGE)
     out = {
         "hook": _from_part("hook", hook, _facts(hook, competitors, hook=True) if hook.present else None),
         "body": _from_part("body", body, _facts(body, competitors) if body.present else None),
         "offer": _from_part("offer", offer),
         "visual": _visual(u, route),
         "whole": whole,
-        "page": _skipped("page", page_reason),
-        "match": _skipped("match", page_reason),
+        "page": page,
+        "match": match,
         "subject": _subject(u, ctx, hook, body),
     }
     return [out[name] for name in ELEMENTS]

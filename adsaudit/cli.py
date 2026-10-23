@@ -1,4 +1,4 @@
-"""Command line: `adsaudit [-w WORKSPACE] {init,status,estimate,resolve,collect,run,media,import-csv,review,eval,search,
+"""Command line: `adsaudit [-w WORKSPACE] {init,status,estimate,resolve,collect,run,media,pages,import-csv,review,eval,search,
 dashboard,brief-data,check-brief,export}`.
 
 Exit codes: 0 ok, 1 internal failure (e.g. a migration could not be applied), 2 something the
@@ -336,6 +336,13 @@ def cmd_media(args: argparse.Namespace, out: Console) -> int:
     return 0
 
 
+def cmd_pages(args: argparse.Namespace, out: Console) -> int:
+    paths, ws = _load(args)
+    opts = RunOptions(stages=("pages",), pages_limit=args.limit)
+    run_pipeline(paths, ws, opts, confirm=_ask, out=lambda line: _say(out, line))
+    return 0
+
+
 def cmd_import_csv(args: argparse.Namespace, out: Console) -> int:
     paths, _ = _load(args)
     out_dir = Path(args.out).expanduser() if args.out else paths.raw
@@ -591,14 +598,15 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_run = sub.add_parser(
         "run",
-        help="run pipeline stages (collect, normalize, media, elements, concepts, judge) under one recorded run",
+        help="run pipeline stages (collect, normalize, media, pages, elements, concepts, judge) under one recorded run",
         description="Run the given stages in pipeline order under one run. Before judge, shows the Jev "
         "estimate and asks for confirmation when it is above budgets.confirm_above_usd (skip with --yes). "
-        "--dry-run still runs normalize, media and elements (free; media downloads ad images) but only "
+        "--dry-run still runs normalize, media, pages and elements (free; media downloads ad images and pages "
+        "fetches landing pages) but only "
         "plans judge: no Jev calls.",
     )
     p_run.add_argument(
-        "--stages", required=True, metavar="LIST", help="comma-separated: collect,normalize,media,elements,concepts,judge"
+        "--stages", required=True, metavar="LIST", help="comma-separated: collect,normalize,media,pages,elements,concepts,judge"
     )
     p_run.add_argument("--raw", metavar="DIR", help="folder of raw JSON records (default: <workspace>/raw)")
     p_run.add_argument("--mode", choices=("pilot", "full"), default="pilot", help="spend-guard mode (default: pilot)")
@@ -618,6 +626,18 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_media.add_argument("--limit", type=_positive_int, metavar="N", help="download at most N images")
     p_media.set_defaults(func=cmd_media)
+
+    p_pages = sub.add_parser(
+        "pages",
+        help="fetch the current ads' landing pages and link ads to them (the pages stage on its own)",
+        description="Fetch each distinct cleaned landing-page URL of the current ads once per run (plain HTTP, "
+        "no key, no rendering; public addresses only, one request per second per host, 5 MB and 20 s per page), "
+        "extract its blocks (title, h1, hero, CTAs, forms, proof, pricing, tracking tags) and link every ad to "
+        "its page. Lead-gen form ads get no fetch. Blocked, gated, 404 and failed pages are recorded with their "
+        "status, which makes the ad-page match unassessable. Same as `run --stages pages`.",
+    )
+    p_pages.add_argument("--limit", type=_positive_int, metavar="N", help="fetch at most N pages")
+    p_pages.set_defaults(func=cmd_pages)
 
     p_concepts = sub.add_parser(
         "concepts",

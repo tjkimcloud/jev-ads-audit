@@ -19,6 +19,9 @@
   (timeout, connection error, DNS failure, 429, 5xx) that a later run may get past.
 
 The HTTP layer (`transport`) and DNS (`resolver`) are injectable so tests never touch the network.
+`headers` replaces the default request headers (User-Agent, Accept, Accept-Encoding), and
+`open(url)` makes one guarded request without following redirects: the landing-page fetcher
+(`adsaudit.pages.fetch`) reuses both with its own headers and redirect handling.
 """
 
 from __future__ import annotations
@@ -165,7 +168,11 @@ class Downloader:
         max_bytes: int = MAX_BYTES,
         timeout: float = TIMEOUT_S,
         max_redirects: int = MAX_REDIRECTS,
+        headers: Mapping[str, str] | None = None,
     ):
+        self._headers = dict(headers) if headers is not None else {
+            "User-Agent": USER_AGENT, "Accept": "image/*", "Accept-Encoding": "identity",
+        }
         self._resolve = resolver or _system_resolver
         self._transport = transport or _urllib3_transport
         self._clock = clock
@@ -190,6 +197,11 @@ class Downloader:
             finally:
                 resp.close()
         raise DownloadError(f"{host}: more than {self._max_redirects} redirects", "marked_missing")
+
+    def open(self, url: str) -> tuple[Response, str]:
+        """One guarded GET, no redirect following: (response, host). The caller closes the
+        response. Raises DownloadError for a refused or failed request."""
+        return self._open(url)
 
     def _open(self, url: str) -> tuple[Response, str]:
         try:
@@ -220,8 +232,7 @@ class Downloader:
             host_header += f":{port}"
         req = Request(
             scheme=parts.scheme, ip=addresses[0], port=port, host=host, target=target,
-            headers={"Host": host_header, "User-Agent": USER_AGENT, "Accept": "image/*",
-                     "Accept-Encoding": "identity"},
+            headers={"Host": host_header, **self._headers},
             timeout=self._timeout,
         )
         self._wait_turn(host)
