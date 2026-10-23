@@ -9,7 +9,10 @@ Jev model and the providers map, then runs the requested stages in STAGES order:
              text index is rebuilt, see adsaudit.search.index)
   media      current image assets -> downloaded, prepared for Jev, stored under <workspace>/media
              (network: fetches ad images; `media_limit` caps the downloads)
-  elements   current variants -> element rows
+  pages      distinct landing-page URLs of the current ads -> pages rows (extracted blocks, content
+             hash, tags) and ad_pages links (network: keyless HTTP fetch, see adsaudit.stages.pages;
+             `pages_limit` caps the fetches)
+  elements   current variants -> element rows (page and match need a fetched page with status ok)
   concepts   current variants -> concepts (repeated creatives grouped; see adsaudit.stages.concepts)
   judge      pending elements -> Jev judgments
 
@@ -20,8 +23,8 @@ run, no files.
 
 Before judge it plans a dry run and reports the estimate. If the estimate, padded by HEADROOM,
 is above `budgets.confirm_above_usd`, it asks `confirm(prompt)` first (skipped with yes=True);
-a "no" stops the run. With dry_run=True, judge only plans (normalize, media and elements are
-free, so they still run, as do concepts; media does use the network). The run finishes as succeeded, or failed on any error, a declined
+a "no" stops the run. With dry_run=True, judge only plans (normalize, media, pages and elements
+are free, so they still run, as do concepts; media and pages do use the network). The run finishes as succeeded, or failed on any error, a declined
 confirmation, or the Jev spend cap.
 """
 
@@ -49,8 +52,9 @@ from adsaudit.stages.elements import build_elements
 from adsaudit.stages.judge import judge
 from adsaudit.stages.media import fetch_media
 from adsaudit.stages.normalize import normalize
+from adsaudit.stages.pages import fetch_pages
 
-STAGES = ("collect", "normalize", "media", "elements", "concepts", "judge")
+STAGES = ("collect", "normalize", "media", "pages", "elements", "concepts", "judge")
 
 
 @dataclass(frozen=True)
@@ -62,6 +66,7 @@ class RunOptions:
     dry_run: bool = False
     yes: bool = False
     media_limit: int | None = None  # download at most N images in the media stage
+    pages_limit: int | None = None  # fetch at most N landing pages in the pages stage
     channels: list[str] | None = None  # collect: only these channels
     brands: list[str] | None = None  # collect: only these brands
     ignore_canary: bool = False  # collect: report a canary halt as a warning and carry on
@@ -131,6 +136,7 @@ def run_pipeline(
         "mode": opts.mode,
         "limit": opts.limit,
         "media_limit": opts.media_limit,
+        "pages_limit": opts.pages_limit,
         "dry_run": opts.dry_run,
     }
     if plan is not None:
@@ -158,6 +164,11 @@ def run_pipeline(
                     refresh_text_index(conn)  # keep `adsaudit search` in step with the new copy
                 elif stage == "media":
                     out(describe(stage, fetch_media(conn, ws, run_id, ws_root=paths.root, limit=opts.media_limit)))
+                elif stage == "pages":
+                    report = fetch_pages(conn, ws, run_id, limit=opts.pages_limit)
+                    for note in report.notes:
+                        out(f"note: {note}")
+                    out(report.summary())
                 elif stage == "elements":
                     out(describe(stage, build_elements(conn, ws, run_id, ws_root=paths.root)))
                 elif stage == "concepts":

@@ -35,6 +35,7 @@ PRICES: dict[str, UnitPrice] = {
     "meta_api_ad": UnitPrice("meta_api", "collect", "ad", 0.0, "published"),  # Ad Library API: free
     "serpapi_call": UnitPrice("serpapi", "collect", "call", 0.015, "estimate"),  # per call, per region
     "firecrawl_page": UnitPrice("firecrawl", "pages", "page", 0.002, "estimate"),
+    "http_page": UnitPrice("http", "pages", "page", 0.0, "published"),  # keyless fetch: free
     "vision_image": UnitPrice("anthropic", "describe", "image", 0.002, "estimate"),
     "claude_profile": UnitPrice("anthropic", "synth", "brand_profile", 0.10, "estimate"),
 }
@@ -58,6 +59,7 @@ PROVIDER_PRICES: dict[tuple[str, str], str] = {
     ("google", "serpapi"): "serpapi_call",
     ("google", "apify"): "apify_google_ad",
     ("pages", "firecrawl"): "firecrawl_page",
+    ("pages", "http"): "http_page",
     ("vision", "anthropic"): "vision_image",
     ("judge", "typesafe"): "jev_input_token",
 }

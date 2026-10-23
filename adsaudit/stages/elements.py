@@ -13,6 +13,10 @@ gets eight rows (`adsaudit.elements.extract.ELEMENTS`). Payload shapes are docum
   a change in facts alone updates `facts` and leaves the hash, and the judgments, as they are.
   Rows are upserted with `ON CONFLICT DO UPDATE`, never `INSERT OR REPLACE`, so judgments keep
   pointing at the same row; a row is written only when one of its stored values changed.
+- page and match read the unit's landing page through `ad_pages` (written by the pages
+  stage): the variant's own link first, then carousel cards by position. A link whose page URL
+  is no longer one of the unit's current (cleaned) links is ignored, so an outdated fetch is
+  never judged against new copy; without a usable link the old skip reasons apply.
 - One transaction per unit; the stage opens its own, so don't call it inside `transaction()`.
   A unit whose extraction raises is logged to `failures` (error type only, never ad text) and
   the rest continue. Database errors propagate.
@@ -42,11 +46,13 @@ from adsaudit.elements.extract import (
     AssetIn,
     Context,
     Element,
+    PageIn,
     UnitIn,
     extract_unit,
 )
 from adsaudit.errors import UserError
 from adsaudit.ops.failures import record_failure
+from adsaudit.urls import clean_url
 
 STAGE = "elements"
 MAX_PROOF_POINTS_BYTES = 256 * 1024
@@ -86,12 +92,46 @@ _CURRENT_ASSETS = """
 """
 
 
+_PAGE_LINKS = """
+    SELECT ap.link_kind, p.clean_url, p.status, p.title, p.h1, p.hero_text, p.ctas, p.forms, p.proof_blocks,
+           p.pricing_present, p.lines
+    FROM ad_pages ap
+    LEFT JOIN pages p ON p.page_id = ap.page_id
+    LEFT JOIN assets s ON s.asset_id = ap.asset_id
+    WHERE ap.variant_id = ?
+    ORDER BY ap.asset_id IS NOT NULL, s.position, ap.asset_id
+"""
+
+
+def _json_list(raw: str | None) -> tuple:
+    value = json.loads(raw) if raw else []
+    return tuple(value) if isinstance(value, list) else ()
+
+
+def _linked_page(conn: sqlite3.Connection, variant_id: str, is_lead_form: bool, urls: set[str]) -> PageIn | None:
+    """The unit's landing page from ad_pages: the variant's own link first, then carousel cards
+    by position. A link to a URL the unit no longer points at (the destination changed since
+    the pages stage ran) is ignored, as is a lead_form link on an ad that is no longer one."""
+    for r in conn.execute(_PAGE_LINKS, (variant_id,)):
+        if r["link_kind"] == "lead_form" and is_lead_form:
+            return PageIn(status="none")
+        if r["link_kind"] == "destination" and r["status"] and r["clean_url"] in urls:
+            return PageIn(
+                status=r["status"], title=r["title"], h1=r["h1"], hero_text=r["hero_text"],
+                ctas=_json_list(r["ctas"]), forms=_json_list(r["forms"]), proof_blocks=_json_list(r["proof_blocks"]),
+                pricing_present=bool(r["pricing_present"]), lines=_json_list(r["lines"]),
+            )
+    return None
+
+
 def _current_units(conn: sqlite3.Connection) -> list[UnitIn]:
     units = []
     for v in conn.execute(_CURRENT_VARIANTS).fetchall():
         assets = tuple(
             AssetIn(**dict(a)) for a in conn.execute(_CURRENT_ASSETS, (v["variant_id"],)).fetchall()
         )
+        urls = {clean_url(u) for u in (v["destination_url"], *(a.card_destination_url for a in assets))} - {None}
+        page = _linked_page(conn, v["variant_id"], bool(v["is_lead_form"]), urls)
         units.append(
             UnitIn(
                 unit_id=v["variant_id"], record_id=v["record_id"], variant_id=v["variant_id"],
@@ -101,6 +141,7 @@ def _current_units(conn: sqlite3.Connection) -> list[UnitIn]:
                 display_url=v["display_url"], destination_url=v["destination_url"],
                 primary_text_cutoff=v["primary_text_cutoff"], assets=assets,
                 headlines=tuple(json.loads(v["headlines"])) if v["headlines"] else (), sender=v["sender"],
+                page=page,
             )
         )
     return units

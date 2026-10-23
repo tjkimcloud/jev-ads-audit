@@ -39,7 +39,7 @@ providers:
   meta_us: apify
   meta_eu: meta_api
   google: serpapi
-  pages: firecrawl
+  pages: firecrawl  # or http (keyless, no rendering); firecrawl falls back to http until its client is built
   vision: anthropic
   judge: typesafe
 budgets:
