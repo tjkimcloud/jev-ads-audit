@@ -32,8 +32,8 @@ _PHONE = r"(?!(?:1[-.\s])?(?:\d{3}[-.\s])?\d{3}[-.]\d{4}(?!\d))"
 _STATS = re.compile(
     "|".join(
         [
-            rf"(?P<range>{_START}{_PHONE}(?:{_CUR}\s?)?{_NUM}(?:{_SCALE}|{_MULT})?\s?(?:[-–—]|\s+to\s+)\s?"
-            rf"(?:{_CUR}\s?)?{_NUM}(?:{_SCALE}|{_MULT})?(?:\s?%)?(?![-–—]?\d))",
+            rf"(?P<range>{_START}{_PHONE}(?:{_CUR}\s?)?{_NUM}(?:{_SCALE}|{_MULT})?\s?(?:[-–-]|\s+to\s+)\s?"
+            rf"(?:{_CUR}\s?)?{_NUM}(?:{_SCALE}|{_MULT})?(?:\s?%)?(?![-–-]?\d))",
             rf"(?P<money>{_CUR}\s?{_NUM}{_SCALE}?|{_START}{_CODE}\s?{_NUM}{_SCALE}?|{_START}{_NUM}{_SCALE}?\s?{_CODE}(?![A-Za-z]))",
             rf"(?P<percent>{_START}{_SIGN}?{_NUM}\s?%\+?)",
             rf"(?P<plus>{_START}{_NUM}{_SCALE}?\+)",
